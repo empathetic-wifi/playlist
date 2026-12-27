@@ -93,6 +93,17 @@ class SpotifyClient:
                           "public": public, "collaborative": collaborative},
                          headers={"Authorization": f"Bearer {self._token}"})
 
+    def playlist_items(self, playlist_id: str) -> list[str]:
+        """Track ids currently in the playlist, in playlist order.
+        Raises SourceError with 'HTTP 404' in the message when the
+        playlist no longer exists."""
+        ids = []
+        for item in self._paged(f"/playlists/{playlist_id}/items"):
+            track = item.get("track") or item.get("item") or {}
+            if track.get("id"):
+                ids.append(track["id"])
+        return ids
+
     def add_playlist_items(self, playlist_id: str, uris: list[str]) -> None:
         for i in range(0, len(uris), 100):
             post_json(f"{API}/playlists/{playlist_id}/items",

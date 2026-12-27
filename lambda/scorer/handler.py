@@ -1,8 +1,10 @@
 """Scorer Lambda: invoked after a graph build (direct invoke or
 SQS). Reads the pool from the cache bucket, scores every candidate
 with Jev, selects the mix-constrained top 100, creates the public
-non-collaborative playlist under the operator account, and returns
-{playlist_id, playlist_url, track_count}."""
+non-collaborative playlist under the operator account — or, when
+the registry in the same bucket already maps this artist to a
+playlist, additively appends only the net-new tracks — and returns
+{playlist_id, playlist_url, track_count, added_count}."""
 import json
 import os
 
@@ -39,7 +41,11 @@ def _run(artist: str, pool_key: str) -> dict:
     jev = JevClient(api_key=typesafe_secret.get("api_key", ""))
     scored, failed = Scorer(jev, cfg).score_pool(pool)
     selected = select_top(scored, cfg)
-    result = create_playlist(spotify, pool, selected, cfg)
+    from playlist.graph.cache import S3PlaylistRegistry
+    registry = S3PlaylistRegistry(os.environ["POOL_BUCKET"],
+                                  key=cfg["cache"].get("registry_file", "registry.json"),
+                                  s3_client=_s3)
+    result = create_playlist(spotify, pool, selected, cfg, registry=registry)
     result["scored"] = len(scored)
     result["scoring_failed"] = failed
     return result

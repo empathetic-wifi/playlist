@@ -5,10 +5,15 @@
 
 playlist:
   size: 100                      # scored tracks in the output (seed discography is appended after)
-  name_template: "{artist} universe"
+  # Brand: imsoniche (imsoniche.com). Artist name is lowercased in code;
+  # {emoji} is filled from `emoji` below (clear it for no emoji).
+  name_template: "{artist} is so niche {emoji}"
+  emoji: "🪐"                    # TUNABLE: emoji appended to every playlist name
+  # Minimal description: just the split marker — the scored universe
+  # first, then the full discography. No branding line, no date.
   # Spotify caps playlist descriptions at 300 characters; the rendered
   # description is truncated to that limit in code.
-  description_template: "{size} tracks from {artist}'s universe, followed by {artist}'s complete discography."
+  description_template: "the first {size} are the universe; the rest is the full discography."
 
 output:
   public: true                   # finished playlists are public
@@ -64,3 +69,5 @@ sources:
 cache:
   ttl_hours: 168                 # candidate-pool cache TTL (7 days)
   local_dir: "pool-cache"        # local cache dir; in Lambda this is the S3 bucket key prefix "pools/"
+  registry_file: "registry.json" # canonical-playlist registry (seed artist id -> playlist id):
+                                 # this file inside local_dir locally, this key in the bucket in Lambda

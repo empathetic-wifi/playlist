@@ -105,7 +105,7 @@ Resources:
           SPOTIFY_SECRET_NAME: playlist/spotify
           TYPESAFE_SECRET_NAME: playlist/typesafe
       Policies:
-        - S3ReadPolicy:
+        - S3CrudPolicy:               # read pools; write the playlist registry
             BucketName: !Ref PoolBucket
         - Statement:
             - Effect: Allow

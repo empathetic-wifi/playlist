@@ -67,7 +67,10 @@ def cmd_run(args) -> int:
     scored, failed = Scorer(JevClient.from_env(), cfg).score_pool(pool)
     print(f"scored: {len(scored)}  failed: {failed}")
     selected = select_top(scored, cfg)
-    result = create_playlist(spotify, pool, selected, cfg)
+    from .graph.cache import LocalPlaylistRegistry
+    registry = LocalPlaylistRegistry(cfg["cache"]["local_dir"],
+                                     filename=cfg["cache"].get("registry_file", "registry.json"))
+    result = create_playlist(spotify, pool, selected, cfg, registry=registry)
     print(json.dumps(result, indent=1))
     return 0
 
