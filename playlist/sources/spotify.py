@@ -73,7 +73,7 @@ class SpotifyClient:
         keeps every match: the picker exists so the user can choose
         between same-name artists, and the build keys off the picked
         artist's id, never the name string."""
-        limit = max(1, min(int(limit), 50))  # Spotify search limit ceiling
+        limit = max(1, min(int(limit), 10))  # Personal-tier search limit cap is 10 (Dec 2026 tier rules)
         res = self._get("/search", {"q": query, "type": "artist", "limit": limit})
         items = (res.get("artists") or {}).get("items", [])
         out = [artist_candidate(it) for it in items]
@@ -104,12 +104,11 @@ class SpotifyClient:
         return out
 
     # -- playlists ---------------------------------------------------
-    def current_user_id(self) -> str:
-        return self._get("/me")["id"]
-
-    def create_playlist(self, user_id: str, name: str, description: str,
+    def create_playlist(self, name: str, description: str,
                         public: bool = True, collaborative: bool = False) -> dict:
-        return post_json(f"{API}/users/{user_id}/playlists",
+        # POST /users/{id}/playlists was removed from the Personal-tier
+        # surface (Dec 2026); playlist creation goes through /me.
+        return post_json(f"{API}/me/playlists",
                          {"name": name, "description": description,
                           "public": public, "collaborative": collaborative},
                          headers={"Authorization": f"Bearer {self._token}"})
@@ -153,8 +152,15 @@ def artist_candidate(a: dict) -> dict:
 
 def track_from_spotify(t: dict, album: dict | None = None) -> dict:
     """Normalise a Spotify track object (optionally with its album
-    object) into the playlist Track dict shape."""
+    object) into the playlist Track dict shape. popularity stays
+    None when Spotify does not supply the field (Personal-tier apps
+    receive no popularity) so the popularity provider can tell
+    "absent" apart from a real 0 and fall back to Deezer."""
     alb = album or t.get("album") or {}
+    images = [im for im in (alb.get("images") or []) if im.get("url")]
+    image_url = ""
+    if images:
+        image_url = min(images, key=lambda im: abs((im.get("width") or 0) - 300))["url"]
     return {
         "id": t.get("id", ""),
         "title": t.get("name", ""),
@@ -167,7 +173,8 @@ def track_from_spotify(t: dict, album: dict | None = None) -> dict:
         "track_number": t.get("track_number", 0),
         "duration_ms": t.get("duration_ms", 0),
         "isrc": (t.get("external_ids") or {}).get("isrc", ""),
-        "popularity": t.get("popularity", 0),
+        "popularity": t.get("popularity"),
+        "image_url": image_url,
         "explicit": bool(t.get("explicit", False)),
         "is_playable": bool(t.get("is_playable", True)),
     }

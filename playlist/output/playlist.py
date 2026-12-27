@@ -102,9 +102,7 @@ def create_playlist(spotify, pool: Pool, selected: list[ScoredTrack], cfg: dict,
             spotify.add_playlist_items(playlist_id, [f"spotify:track:{t.id}" for t in to_add])
         return _result(playlist_id, len(existing) + len(to_add), len(to_add))
 
-    user_id = spotify.current_user_id()
     created = spotify.create_playlist(
-        user_id,
         name=name_for(pool, cfg),
         description=description_for(pool, cfg, selected_count=len(selected)),
         public=bool(out_cfg.get("public", True)),
