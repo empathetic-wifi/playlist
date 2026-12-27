@@ -22,6 +22,15 @@ def _load_secret(name_env: str) -> str:
     return _secrets.get_secret_value(SecretId=os.environ[name_env])["SecretString"]
 
 
+def _store_refresh_token(value: str) -> None:
+    """Write back a rotated Spotify refresh token (see
+    SpotifyClient.from_credentials): the new value replaces the
+    stored one in its own secret, nothing else is touched."""
+    _secrets.put_secret_value(
+        SecretId=os.environ["SPOTIFY_REFRESH_TOKEN_NAME"],
+        SecretString=value)
+
+
 def _run(artist: str, pool_key: str, artist_id: str | None = None,
          job_id: str | None = None, run_key: str | None = None) -> dict:
     from playlist.config import load_config
@@ -38,7 +47,8 @@ def _run(artist: str, pool_key: str, artist_id: str | None = None,
         client_id=cfg["spotify"]["client_id"],
         client_secret=_load_secret("SPOTIFY_CLIENT_SECRET_NAME"),
         refresh_token=_load_secret("SPOTIFY_REFRESH_TOKEN_NAME"),
-        page_size=int(cfg["sources"]["spotify"]["page_size"]))
+        page_size=int(cfg["sources"]["spotify"]["page_size"]),
+        on_refresh_token=_store_refresh_token)
     jev = JevClient(api_key=_load_secret("TYPESAFE_API_KEY_NAME"),
                     model=cfg["jev"]["model"], timeout_s=cfg["jev"]["timeout_s"])
     store = S3RunStore(os.environ["POOL_BUCKET"], s3_client=_s3)
