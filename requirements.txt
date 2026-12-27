@@ -1,0 +1,4 @@
+# Runtime dependencies for the Lambda functions.
+# SAM's Python builder installs from this file (per CodeUri); pyproject.toml
+# alone is not read by `sam build`. Keep in sync with pyproject dependencies.
+PyYAML>=6.0
