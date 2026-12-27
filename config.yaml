@@ -3,6 +3,13 @@
 # Values marked TUNABLE are placeholder-but-sensible starting points;
 # changing them is a config diff, not a code change.
 
+spotify:
+  # The imsoniche app's client ID. This is a PUBLIC value, not a
+  # secret: it appears in every OAuth authorize URL. Only the client
+  # secret and the operator refresh token live in Secrets Manager
+  # (playlist/spotify-client-secret, playlist/spotify-refresh-token).
+  client_id: "8c86a2598d894f1b8387413d6f22dfb4"
+
 playlist:
   size: 100                      # scored tracks in the output (seed discography is appended after)
   # Brand: imsoniche (imsoniche.com). Artist name is lowercased in code.
@@ -24,6 +31,16 @@ output:
   include_explicit: true         # explicit tracks are included, unfiltered
   skip_unplayable: true          # unplayable / greyed-out tracks are skipped at creation
   cover_image: null              # v1: no custom cover; Spotify's default album mosaic
+
+jev:
+  # Pinned model: jev-1.16.0 is TypeSafe's first LTSafe release
+  # (guaranteed available through Dec 2028). Bumping the model is a
+  # config diff, not a code change. NOTE: probability thresholds may
+  # shift across model versions — the significance threshold below
+  # (significance.threshold) was set untuned and should be re-checked
+  # after the first live runs on 1.16.
+  model: "jev-1.16.0"
+  timeout_s: 30                  # per-call HTTP timeout for Jev requests
 
 scoring:
   weight_related: 0.6            # TUNABLE: Jev "related" score weight

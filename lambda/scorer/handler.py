@@ -15,8 +15,11 @@ _s3 = boto3.client("s3")
 _secrets = boto3.client("secretsmanager")
 
 
-def _secret(name_env: str) -> dict:
-    return json.loads(_secrets.get_secret_value(SecretId=os.environ[name_env])["SecretString"])
+def _load_secret(name_env: str) -> str:
+    """Fetch one plain-string secret (env vars hold secret NAMES,
+    never values; no JSON wrapper). The Spotify client ID is not a
+    secret — it comes from config."""
+    return _secrets.get_secret_value(SecretId=os.environ[name_env])["SecretString"]
 
 
 def _run(artist: str, pool_key: str, artist_id: str | None = None,
@@ -31,14 +34,13 @@ def _run(artist: str, pool_key: str, artist_id: str | None = None,
     obj = _s3.get_object(Bucket=os.environ["POOL_BUCKET"], Key=pool_key)
     pool = Pool.from_dict(json.loads(obj["Body"].read().decode("utf-8")))
 
-    spotify_secret = _secret("SPOTIFY_SECRET_NAME")
-    os.environ.setdefault("SPOTIFY_CLIENT_ID", spotify_secret.get("client_id", ""))
-    os.environ.setdefault("SPOTIFY_CLIENT_SECRET", spotify_secret.get("client_secret", ""))
-    os.environ.setdefault("SPOTIFY_REFRESH_TOKEN", spotify_secret.get("refresh_token", ""))
-    typesafe_secret = _secret("TYPESAFE_SECRET_NAME")
-
-    spotify = SpotifyClient.from_env(page_size=int(cfg["sources"]["spotify"]["page_size"]))
-    jev = JevClient(api_key=typesafe_secret.get("api_key", ""))
+    spotify = SpotifyClient.from_credentials(
+        client_id=cfg["spotify"]["client_id"],
+        client_secret=_load_secret("SPOTIFY_CLIENT_SECRET_NAME"),
+        refresh_token=_load_secret("SPOTIFY_REFRESH_TOKEN_NAME"),
+        page_size=int(cfg["sources"]["spotify"]["page_size"]))
+    jev = JevClient(api_key=_load_secret("TYPESAFE_API_KEY_NAME"),
+                    model=cfg["jev"]["model"], timeout_s=cfg["jev"]["timeout_s"])
     store = S3RunStore(os.environ["POOL_BUCKET"], s3_client=_s3)
     try:
         return run_scoring_job(store, spotify, jev, cfg, pool,

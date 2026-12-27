@@ -16,10 +16,12 @@ _secrets = boto3.client("secretsmanager")
 _lambda = boto3.client("lambda")
 
 
-def _load_secret(name_env: str) -> dict:
-    arn_or_name = os.environ[name_env]
-    raw = _secrets.get_secret_value(SecretId=arn_or_name)["SecretString"]
-    return json.loads(raw)
+def _load_secret(name_env: str) -> str:
+    """Fetch one plain-string secret. Env vars hold secret NAMES,
+    never values; each secret's value is the credential itself (no
+    JSON wrapper). The Spotify client ID is not a secret — it comes
+    from config."""
+    return _secrets.get_secret_value(SecretId=os.environ[name_env])["SecretString"]
 
 
 def handler(event, context):
@@ -37,20 +39,18 @@ def handler(event, context):
         msg = json.loads(record["body"])
         artist = (msg.get("artist") or "").strip()
         artist_id = (msg.get("artist_id") or "").strip()
-        spotify_secret = _load_secret("SPOTIFY_SECRET_NAME")
-        discogs_secret = _load_secret("DISCOGS_SECRET_NAME")
-        os.environ.setdefault("SPOTIFY_CLIENT_ID", spotify_secret.get("client_id", ""))
-        os.environ.setdefault("SPOTIFY_CLIENT_SECRET", spotify_secret.get("client_secret", ""))
-        os.environ.setdefault("SPOTIFY_REFRESH_TOKEN", spotify_secret.get("refresh_token", ""))
-        os.environ.setdefault("DISCOGS_TOKEN", discogs_secret.get("token", ""))
-
-        spotify = SpotifyClient.from_env(page_size=int(cfg["sources"]["spotify"]["page_size"]))
+        spotify = SpotifyClient.from_credentials(
+            client_id=cfg["spotify"]["client_id"],
+            client_secret=_load_secret("SPOTIFY_CLIENT_SECRET_NAME"),
+            refresh_token=_load_secret("SPOTIFY_REFRESH_TOKEN_NAME"),
+            page_size=int(cfg["sources"]["spotify"]["page_size"]))
         builder = GraphBuilder(
             spotify=spotify,
             deezer=DeezerClient(rate_limit_per_sec=float(cfg["sources"]["deezer"]["rate_limit_per_sec"])),
             musicbrainz=MusicBrainzClient(user_agent=cfg["sources"]["musicbrainz"]["user_agent"],
                                           rate_limit_per_sec=float(cfg["sources"]["musicbrainz"]["rate_limit_per_sec"])),
-            discogs=DiscogsClient.from_env(rate_limit_per_min=int(cfg["sources"]["discogs"]["rate_limit_per_min"])),
+            discogs=DiscogsClient(_load_secret("DISCOGS_TOKEN_NAME"),
+                                  rate_limit_per_min=int(cfg["sources"]["discogs"]["rate_limit_per_min"])),
             extra_sources=[ProRepertorySource(), WhoSampledSource(), SecondHandSongsSource()],
             cfg=cfg,
         )

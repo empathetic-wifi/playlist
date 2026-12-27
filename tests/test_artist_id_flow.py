@@ -223,6 +223,7 @@ class FakeBoto3:
     def __init__(self):
         self.s3_puts = []
         self.lambda_invokes = []
+        self.secret_requests = []
         outer = self
 
         class S3:
@@ -232,9 +233,10 @@ class FakeBoto3:
 
         class Secrets:
             def get_secret_value(self, SecretId):
-                return {"SecretString": json.dumps(
-                    {"client_id": "c", "client_secret": "s",
-                     "refresh_token": "r", "token": "t"})}
+                outer.secret_requests.append(SecretId)
+                # plain-string secrets: the value IS the credential,
+                # keyed by the secret name so tests can trace it back
+                return {"SecretString": f"value-for-{SecretId}"}
 
         class Lambda:
             def invoke(self, **kw):
@@ -274,8 +276,14 @@ def gb_handler(monkeypatch):
         def from_env(cls, **kwargs):
             return cls()
 
-        def __init__(self, **kwargs):
-            pass
+        @classmethod
+        def from_credentials(cls, **kwargs):
+            calls["spotify_credentials"] = kwargs
+            return cls()
+
+        def __init__(self, *args, **kwargs):
+            self.init_args = args
+            self.init_kwargs = kwargs
 
     import playlist.graph.builder as builder_mod
     import playlist.sources.spotify as spotify_mod
@@ -287,8 +295,10 @@ def gb_handler(monkeypatch):
     monkeypatch.setattr(deezer_mod, "DeezerClient", FakeClient)
     monkeypatch.setattr(mb_mod, "MusicBrainzClient", FakeClient)
     monkeypatch.setattr(discogs_mod, "DiscogsClient", FakeClient)
-    for env in ("POOL_BUCKET", "SPOTIFY_SECRET_NAME", "DISCOGS_SECRET_NAME"):
-        monkeypatch.setenv(env, "x")
+    monkeypatch.setenv("POOL_BUCKET", "x")
+    monkeypatch.setenv("SPOTIFY_CLIENT_SECRET_NAME", "spotify-client-secret-name")
+    monkeypatch.setenv("SPOTIFY_REFRESH_TOKEN_NAME", "spotify-refresh-token-name")
+    monkeypatch.setenv("DISCOGS_TOKEN_NAME", "discogs-token-name")
     monkeypatch.setenv("SCORER_FUNCTION_NAME", "scorer-fn")
     mod.test_calls = calls
     mod.test_boto = boto
@@ -316,6 +326,21 @@ def test_graph_builder_handler_threads_artist_id(gb_handler):
     assert payload["artist"] == "Canonical Name"
     assert payload["run_key"] == run_puts[0]  # scorer updates the same run record
     assert out["built"][0]["pool_key"] == "pools/abc123.json"
+
+
+def test_graph_builder_handler_reads_split_secrets(gb_handler):
+    """Each credential comes from its own plain-string secret; the
+    client ID is not fetched at all — it comes from config."""
+    gb_handler.handler(sqs_event({"job_id": "j1", "artist_id": "abc123"}), None)
+    assert sorted(gb_handler.test_boto.secret_requests) == [
+        "discogs-token-name", "spotify-client-secret-name",
+        "spotify-refresh-token-name"]
+    creds = gb_handler.test_calls["spotify_credentials"]
+    assert creds["client_id"] == "8c86a2598d894f1b8387413d6f22dfb4"  # config.yaml
+    assert creds["client_secret"] == "value-for-spotify-client-secret-name"
+    assert creds["refresh_token"] == "value-for-spotify-refresh-token-name"
+    builder_kwargs = gb_handler.test_calls["builder_kwargs"]
+    assert builder_kwargs["discogs"].init_args == ("value-for-discogs-token-name",)
 
 
 def test_graph_builder_handler_name_fallback(gb_handler):

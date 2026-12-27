@@ -1,7 +1,10 @@
 """Jev (TypeSafe) client — duplicated deliberately from the pipeline
-repo's Jev adapter contract (endpoint, model pin, Bearer auth,
-System One request/response shape). This module is plumbing only:
-auth, call, retry, parse. It contains no rubric and no product logic.
+repo's Jev adapter contract (endpoint, Bearer auth, System One
+request/response shape). This module is plumbing only: auth, call,
+retry, parse. It contains no rubric and no product logic. The model
+pin and per-call timeout are NOT constants here — they live in
+config.yaml's `jev` section (model is pinned there; see config for
+the LTSafe note) and reach this client via its constructor.
 
 Duplication decision: the shared client is NOT extracted into a
 library. Extraction trigger: a third consumer appears, or the same
@@ -10,8 +13,8 @@ TypeSafe API fix is needed in both copies. See README.
 API contract mirrored from pipeline/lambda/classifier/jev.js:
   POST https://api.typesafe.ai/v1/systemone
   headers: Authorization: Bearer <key>, Content-Type: application/json
-  body: {"model": "jev-1.14.0", "state": <state>, "questions": {...},
-         "assets": {...optional}}
+  body: {"model": <jev.model from config>, "state": <state>,
+         "questions": {...}, "assets": {...optional}}
   questions are Noul questions: {"type": "noul", "instructions": "..."}
   response: {"answers": {key: {"type": "noul", "noul": 0..1} | 0..1},
              "usage": {"input_tokens": n}}
@@ -27,8 +30,6 @@ from typing import Any, Callable
 
 JEV_HOST = "api.typesafe.ai"
 JEV_PATH = "/v1/systemone"
-JEV_MODEL = "jev-1.14.0"          # pinned, as in the pipeline adapter
-JEV_TIMEOUT_S = 30
 
 
 class JevError(RuntimeError):
@@ -63,15 +64,15 @@ def parse_jev_response(body: str | dict) -> dict[str, Any]:
     return {"answers": probs, "input_tokens": int(input_tokens)}
 
 
-def build_request_body(state: str, questions: dict[str, Any],
+def build_request_body(state: str, questions: dict[str, Any], model: str,
                        assets: dict[str, Any] | None = None) -> dict[str, Any]:
-    body: dict[str, Any] = {"model": JEV_MODEL, "state": state, "questions": questions}
+    body: dict[str, Any] = {"model": model, "state": state, "questions": questions}
     if assets:
         body["assets"] = assets
     return body
 
 
-def _default_post(api_key: str, body: dict[str, Any]) -> str:
+def _default_post(api_key: str, body: dict[str, Any], timeout_s: float) -> str:
     payload = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(
         f"https://{JEV_HOST}{JEV_PATH}",
@@ -83,7 +84,7 @@ def _default_post(api_key: str, body: dict[str, Any]) -> str:
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=JEV_TIMEOUT_S) as res:
+        with urllib.request.urlopen(req, timeout=timeout_s) as res:
             return res.read().decode("utf-8")
     except urllib.error.HTTPError as e:
         raise JevError(f"Jev HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:300]}") from e
@@ -99,10 +100,23 @@ class JevClient:
 
     def __init__(self, api_key: str | None = None, max_retries: int = 2,
                  post: Callable[[str, dict], str] | None = None,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep,
+                 model: str | None = None, timeout_s: float | None = None):
         self.api_key = api_key if api_key is not None else os.environ.get("TYPESAFE_API_KEY", "")
         self.max_retries = max_retries
-        self._post = post or _default_post
+        if model is None or timeout_s is None:
+            # Model pin + timeout live in config.yaml's `jev` section;
+            # callers that already loaded config pass them explicitly,
+            # everyone else gets the configured values.
+            from .config import load_config
+            jcfg = load_config().get("jev", {})
+            if model is None:
+                model = jcfg["model"]
+            if timeout_s is None:
+                timeout_s = jcfg["timeout_s"]
+        self.model = model
+        self.timeout_s = timeout_s
+        self._post = post or (lambda key, req_body: _default_post(key, req_body, self.timeout_s))
         self._sleep = sleep
 
     @classmethod
@@ -115,7 +129,7 @@ class JevClient:
     def ask(self, state: str, questions: dict[str, Any]) -> dict[str, Any]:
         if not self.api_key:
             raise JevError("no TypeSafe API key configured")
-        body = build_request_body(state, questions)
+        body = build_request_body(state, questions, model=self.model)
         last: Exception | None = None
         for attempt in range(self.max_retries + 1):
             try:
