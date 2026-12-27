@@ -28,8 +28,11 @@ Steps:
      when the seed appears on the candidate track itself. (Per-track
      credit enumeration for every candidate track is out of scope for
      v1; the tie facts are the artist-level connection, stated plainly.)
-  5. Dedup candidates by recording, drop seed-primary tracks, attach
-     Spotify popularity/followers per artist for the popularity math.
+  5. Dedup candidates by recording, drop seed-primary tracks, resolve
+     popularity/followers per artist and per track for the popularity
+     math — per field Spotify -> Deezer via popularity_provider (the
+     Personal-tier Spotify app returns none of these fields), with
+     per-field source counts logged on the pool.
 
 A failing optional source is recorded in pool.warnings and skipped;
 the build continues with what the remaining sources returned.
@@ -41,19 +44,22 @@ from typing import Any
 from ..models import Pool, Track, Candidate
 from ..sources.http import SourceError
 from ..sources.spotify import track_from_spotify
+from . import popularity_provider as pop
 from .dedup import dedup_tracks
 from .ties import assemble_tie_facts
 
 
 class GraphBuilder:
     def __init__(self, spotify, deezer=None, musicbrainz=None, discogs=None,
-                 wikidata=None, extra_sources: list | None = None):
+                 wikidata=None, extra_sources: list | None = None,
+                 cfg: dict | None = None):
         self.spotify = spotify
         self.deezer = deezer
         self.musicbrainz = musicbrainz
         self.discogs = discogs
         self.wikidata = wikidata
         self.extra_sources = extra_sources or []
+        self.cfg = cfg or {}
 
     # -- discography ------------------------------------------------
     def _discography(self, artist_id: str) -> list[Track]:
@@ -176,8 +182,14 @@ class GraphBuilder:
         else:
             raise ValueError("build requires a seed artist_id or a seed artist name")
         seed_id, seed_name = seed.get("id") or artist_id, seed["name"]
-        artist_stats = {seed_id: {"popularity": seed.get("popularity", 0),
-                                  "followers": (seed.get("followers") or {}).get("total", 0)}}
+        # Popularity fields resolve Spotify -> Deezer per field: the
+        # Personal-tier Spotify app returns no popularity/followers,
+        # so on that tier every field lands on the Deezer fallback
+        # (or missing). Counts are logged on the pool at the end.
+        counts = pop.new_counts()
+        dz_cache: dict = {}
+        artist_stats = {seed_id: pop.resolve_artist_stats(
+            seed_name, seed, self.deezer, self.cfg, counts, warnings, dz_cache)}
         seed_tracks = self._discography(seed_id)
         linked = self._collect_links(seed_name, seed_id, seed_tracks, warnings)
 
@@ -195,8 +207,8 @@ class GraphBuilder:
                     raw["person_id"] = sp_id
             try:
                 aobj = self.spotify.artist(sp_id)
-                artist_stats[sp_id] = {"popularity": aobj.get("popularity", 0),
-                                       "followers": (aobj.get("followers") or {}).get("total", 0)}
+                artist_stats[sp_id] = pop.resolve_artist_stats(
+                    entry["name"], aobj, self.deezer, self.cfg, counts, warnings, dz_cache)
             except SourceError as e:
                 warnings.append(f"spotify artist {entry['name']}: {e}")
             ties = assemble_tie_facts(entry["raw_links"])
@@ -212,6 +224,13 @@ class GraphBuilder:
             if any(is_duplicate(c.track, d.track) for d in deduped):
                 continue
             deduped.append(c)
+        # Track-level popularity fallback (Deezer rank via ISRC) for
+        # candidates Spotify gave no popularity for, then log the
+        # per-field sources + coverage on the pool record.
+        isrc_cache: dict = {}
+        for c in deduped:
+            pop.resolve_track_popularity(c.track, self.deezer, counts, isrc_cache)
         return Pool(seed_artist_id=seed_id, seed_artist_name=seed_name,
                     seed_discography=seed_tracks, candidates=deduped,
-                    artist_stats=artist_stats, warnings=warnings)
+                    artist_stats=artist_stats, warnings=warnings,
+                    popularity_stats=pop.finish_counts(counts, len(deduped)))

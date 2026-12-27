@@ -26,9 +26,17 @@ the seed artist's complete discography.
    raw tie facts in front of it: who links it to the seed, in what
    roles, and how many independent ties there are. Multiple
    independent ties accumulate; one person in several roles on one
-   connection is one strong tie. Popularity is math, not judgment:
-   Spotify track/artist popularity and follower count produce a
-   novelty penalty. A Jev **significance override** — the track is
+   connection is one strong tie. Jev calls are batched
+   (`scoring.batch_size` tracks per call, same rubric and tie facts;
+   a failed block falls back to per-track calls). Popularity is
+   math, not judgment: track/artist popularity and follower count
+   produce a novelty penalty. Each popularity field resolves
+   **Spotify → Deezer** per field (the operator's Spotify app is on
+   the Personal tier, whose responses carry no popularity or
+   follower fields at all — Deezer rank via ISRC and Deezer `nb_fan`
+   fill them; a field neither source supplies is missing and
+   contributes nothing). Per-field source counts and coverage % are
+   logged on the pool record. A Jev **significance override** — the track is
    influential, genre-changing, era-defining, or artist-defining, not
    merely commercial — waives that penalty. There is no credit-type
    ranking, no count × weight formula, and no fan-out rule anywhere.
@@ -46,12 +54,12 @@ the seed artist's complete discography.
    are included unfiltered; unplayable tracks are skipped. The result
    is `{playlist_id, playlist_url, track_count, added_count}`.
 6. **Canonical, additive-only.** One playlist per seed artist, ever.
-   A registry JSON in the pool-cache storage (a `registry.json` file
-   in the local cache dir locally, the `registry.json` key in the S3
-   bucket in Lambda — a file in the existing storage layer, not a
-   database) maps seed artist id → playlist id. The first run for an
-   artist creates the playlist; a re-run fetches its current tracks
-   and appends only the intended tracks not already present, in
+   In Lambda the registry is one JSON record per artist in the pool
+   bucket at `registry/<artist_id>.json` (`{playlist_id, artist_name,
+   created_at, updated_at, scored_track_ids}`; the local CLI keeps
+   its single `registry.json` file). The first run for an artist
+   creates the playlist; a re-run fetches its current tracks and
+   appends only the intended tracks not already present, in
    intended order. **Re-runs never remove, reorder, clear, or replace
    anything**, so repeat runs grow the playlist beyond the initial
    100 + discography as new qualifying tracks appear — nothing is
@@ -59,7 +67,21 @@ the seed artist's complete discography.
    on Spotify, a fresh one is created and the registry updated. Name
    and description are set at creation only. `track_count` is the
    playlist's total after the run; `added_count` is what that run
-   appended (0 when already up to date).
+   appended (0 when already up to date). **Instant path:** when a
+   re-run's fresh pool has exactly the candidate set already scored
+   for the canonical playlist, Jev scoring is skipped entirely and
+   the existing playlist is returned with `added_count` 0; any pool
+   change rescores the whole pool (per-track scores are not
+   persisted, so a partial rescore cannot reconstruct the ranking).
+7. **Run records + status.** Every run also writes a record at
+   `runs/<artist_id>/<iso-timestamp>.json` in the bucket, created by
+   the request Lambda as `queued` and updated through `building` →
+   `scoring` → `done` | `failed`; the final record carries the
+   result fields plus the ranked top-100 tracks with cover art.
+   `GET /universes/{artist_id}` returns the latest run as
+   `{status, playlist_id, playlist_url, track_count, added_count,
+   updated_at}` — with `tracks` once done — which is what the
+   frontend polls.
 
 Out of scope for v1: touring accompaniment, influence claims,
 uncredited/ghost credits, institutional ties, mentor/co-sign links,
@@ -70,8 +92,8 @@ scoring, randomness, and playlist coherence/quality scoring.
 
 | Source | Route | Used for |
 |---|---|---|
-| Spotify | Web API, operator auth (refresh token) | discography, popularity, playlist creation |
-| Deezer | Public API, no auth | discography cross-check, per-track composers |
+| Spotify | Web API, operator auth (refresh token) | discography, playlist creation; popularity/followers when the tier returns them (Personal tier does not) |
+| Deezer | Public API, no auth | discography cross-check, per-track composers, popularity fallback (track rank via ISRC, artist `nb_fan`) |
 | MusicBrainz | Public API, no auth (1 req/s) | recording/work/artist relationships, membership |
 | Discogs | API, token | per-release liner-note credits (production/performance/technical/arrangement) |
 | Wikidata | Public API, no auth | group membership, aliases |
@@ -97,8 +119,14 @@ One Python package, `playlist/`, with Lambda entry points under
 - `playlist/sources/` — one client per source, shared HTTP/rate-limit helper.
 - `playlist/graph/` — pool builder (identity resolution, dedup,
   popularity math, tie-fact assembly), pool cache (local dir, or the
-  `pools/` prefix in S3 with the same layout), and the canonical
-  playlist registry (`registry.json` in the same storage).
+  `pools/` prefix in S3 with the same layout), and the popularity
+  provider (`popularity_provider.py`: per-field Spotify → Deezer
+  resolution and source logging).
+- `playlist/runs.py` — per-artist registry records
+  (`registry/<artist_id>.json`), per-run records
+  (`runs/<artist_id>/<timestamp>.json`), the status-endpoint
+  projection, and the scorer job orchestration (instant path,
+  scoring, registry + run-record writes).
 - `playlist/jev_client.py` — the TypeSafe (Jev) client: auth, call,
   retry, parse. Plumbing only; no rubric or product logic.
 - `playlist/scoring/` — the rubric (`rubric.md`) and the scorer
@@ -108,7 +136,10 @@ One Python package, `playlist/`, with Lambda entry points under
 - `lambda/search/` — `GET /search` → artist picker candidates (see
   "Artist picker" below).
 - `lambda/request/` — `POST /universes` (`{"artist_id": ...}`
-  primary, `{"artist": ...}` name fallback) → SQS job (202 + job id).
+  primary, `{"artist": ...}` name fallback) → writes the `queued`
+  run record → SQS job (202 + job id).
+- `lambda/status/` — `GET /universes/{artist_id}` → latest run
+  record (see "Run records + status" above).
 - `lambda/graph_builder/` — SQS-driven pool build → S3 → invokes the scorer.
 - `lambda/scorer/` — pool → scores → selection → playlist (create or
   additive update via the registry); returns

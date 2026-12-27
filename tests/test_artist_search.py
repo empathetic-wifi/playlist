@@ -82,7 +82,7 @@ def test_search_artists_respects_limit():
 def test_search_artists_clamps_limit_to_spotify_ceiling():
     captured = {}
     make_client(ITEMS, captured).search_artists("olivia", limit=500)
-    assert captured["limit"] == 50
+    assert captured["limit"] == 10  # Personal-tier search cap (Dec 2026 tier rules)
     assert captured["type"] == "artist"
     assert captured["q"] == "olivia"
 
@@ -155,7 +155,7 @@ def test_handler_limit_param_and_clamp(monkeypatch):
     assert res["statusCode"] == 200
     assert json.loads(res["body"]) == {"artists": CANDIDATES[:1]}
     mod.handler({"queryStringParameters": {"q": "olivia", "limit": "999"}}, None)
-    assert fake.calls[-1] == ("olivia", 50)  # clamped to config max_limit
+    assert fake.calls[-1] == ("olivia", 10)  # clamped to config max_limit
 
 
 def test_handler_non_integer_limit_is_400(monkeypatch):
