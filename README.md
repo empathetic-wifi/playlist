@@ -91,8 +91,8 @@ every candidate track is not done in v1.
 
 ## Architecture
 
-One Python package, `playlist/`, with two independently deployable
-Lambda entry points and a local CLI:
+One Python package, `playlist/`, with Lambda entry points under
+`lambda/` and a local CLI:
 
 - `playlist/sources/` — one client per source, shared HTTP/rate-limit helper.
 - `playlist/graph/` — pool builder (identity resolution, dedup,
@@ -105,6 +105,8 @@ Lambda entry points and a local CLI:
   (concurrent, tolerant of per-track failures).
 - `playlist/selection/` — mix-constrained top-100 selection.
 - `playlist/output/` — playlist ordering and creation.
+- `lambda/search/` — `GET /search` → artist picker candidates (see
+  "Artist picker" below).
 - `lambda/request/` — `POST /universes` → SQS job (202 + job id).
 - `lambda/graph_builder/` — SQS-driven pool build → S3 → invokes the scorer.
 - `lambda/scorer/` — pool → scores → selection → playlist (create or
@@ -116,6 +118,32 @@ repo stays single-language with one template. Secrets are referenced
 by name only (`playlist/spotify`, `playlist/discogs`,
 `playlist/typesafe` in Secrets Manager); no secret values exist in
 this repo or template.
+
+## Artist picker
+
+The artist input is a search/dropdown picker backed by Spotify's
+artist search — not a free-text name field. The user types a name
+fragment, gets matching artists, and picks one, because same-name
+artists are common and a name string cannot say which one is meant.
+
+- **Endpoint:** `GET /search?q=<name fragment>&limit=<n>` (`limit`
+  optional; default and ceiling are `search.default_limit` /
+  `search.max_limit` in `config.yaml`). Missing or empty `q` → 400.
+- **Response:** `200 {"artists": [...]}` where each artist is
+  `{id, name, image_url, followers, popularity, genres}` —
+  `image_url` is the artist image closest to 300px wide, or `null`
+  when the artist has none. Results are ordered by popularity
+  descending (Spotify's relevance order breaks ties), so the artist
+  the user almost certainly means floats to the top of the dropdown.
+- **The ID rule:** downstream build requests carry the picked
+  artist's Spotify **ID**, never a name string. Everything after the
+  picker keys off that ID.
+
+The web page hosting the dropdown is **not in this repo** — the
+imsoniche.com frontend is a separate project. This repo provides
+only the API it consumes. The same candidate list is available from
+the terminal for testing the contract:
+`python -m playlist search "olivia"`.
 
 ### The Jev client is duplicated, deliberately
 
@@ -129,7 +157,7 @@ same TypeSafe API fix is needed in both copies.
 ## Config
 
 Every fixed value lives in `config.yaml` at the repo root — playlist
-size (100), name/description templates, output
+size (100), name/description templates, picker search limits, output
 flags, related/new weights, popularity penalty parameters, the
 significance-override threshold, per-artist cap, per-credit-type
 floors, source rate limits, cache TTL, and the registry file name.
@@ -144,8 +172,11 @@ python -m venv .venv && .venv/bin/pip install -e '.[dev]'
 # Fixture-driven dry run — no credentials, no vendor calls:
 .venv/bin/python -m playlist dry-run --fixture tests/fixtures/pool.json
 
-# Live build of the pool only, then a full live run:
+# Artist picker candidates (the GET /search contract, from the terminal):
 export SPOTIFY_CLIENT_ID=... SPOTIFY_CLIENT_SECRET=... SPOTIFY_REFRESH_TOKEN=...
+.venv/bin/python -m playlist search "olivia"
+
+# Live build of the pool only, then a full live run:
 export DISCOGS_TOKEN=... TYPESAFE_API_KEY=...
 .venv/bin/python -m playlist build "Artist Name"
 .venv/bin/python -m playlist run "Artist Name"   # creates the playlist
