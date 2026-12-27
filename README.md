@@ -37,13 +37,12 @@ the seed artist's complete discography.
    config. A pool smaller than 100 ships what it has.
 5. **Output.** A public, non-collaborative playlist under the operator
    Spotify account, named for the imsoniche brand (imsoniche.com):
-   `<artist> is so niche <emoji>`, artist name lowercased, emoji from
-   config. Contents: the scored 100 first (score order), then the
-   seed's full discography (release order, album track order
-   preserved). The description is minimal — just the split marker
-   ("the first 100 are the universe; the rest is the full
-   discography."), no branding line, no date — held to Spotify's
-   300-character limit. No custom cover image in v1. Explicit tracks
+   `<artist> is so niche`, artist name lowercased, no emoji. Contents:
+   the scored 100 first (score order), then the seed's full
+   discography (release order, album track order preserved). The
+   description is one editorial line — "make yours at
+   imsoniche.com 🎧" — held to Spotify's 300-character limit. No
+   custom cover image in v1. Explicit tracks
    are included unfiltered; unplayable tracks are skipped. The result
    is `{playlist_id, playlist_url, track_count, added_count}`.
 6. **Canonical, additive-only.** One playlist per seed artist, ever.
@@ -130,7 +129,7 @@ same TypeSafe API fix is needed in both copies.
 ## Config
 
 Every fixed value lives in `config.yaml` at the repo root — playlist
-size (100), name/description templates and the name emoji, output
+size (100), name/description templates, output
 flags, related/new weights, popularity penalty parameters, the
 significance-override threshold, per-artist cap, per-credit-type
 floors, source rate limits, cache TTL, and the registry file name.

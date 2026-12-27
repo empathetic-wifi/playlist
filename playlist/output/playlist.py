@@ -2,8 +2,8 @@
 
 The finished product is a PUBLIC, NON-COLLABORATIVE playlist under
 the operator's own Spotify account (the account whose auth the
-scorer uses), branded imsoniche: "<artist> is so niche <emoji>",
-artist name lowercased. No custom cover image in v1 (Spotify's
+scorer uses), branded imsoniche: "<artist> is so niche",
+artist name lowercased, no emoji. No custom cover image in v1 (Spotify's
 default album mosaic). Explicit tracks are included unfiltered;
 unplayable / greyed-out tracks are skipped at creation (both set in
 config).
@@ -23,8 +23,9 @@ at creation only; re-runs do not rewrite them.
 Order within a run's intended list: the scored selection first
 (score order), then the seed's full discography (release order,
 album track order preserved — the discography arrives in that order
-from the graph builder). The description is just the split marker
-and is held to Spotify's 300-character description limit.
+from the graph builder). The description is a single editorial line
+("make yours at imsoniche.com 🎧", from config) and is held to
+Spotify's 300-character description limit.
 
 Returns: {"playlist_id", "playlist_url", "track_count",
 "added_count"} — track_count is the playlist's total after the run,
@@ -43,10 +44,8 @@ def ordered_tracks(selected: list[ScoredTrack], pool: Pool) -> list[Track]:
 
 
 def name_for(pool: Pool, cfg: dict) -> str:
-    pcfg = cfg["playlist"]
-    text = pcfg["name_template"].format(
-        artist=pool.seed_artist_name.lower(), emoji=pcfg.get("emoji", ""))
-    return " ".join(text.split())  # no dangling space when the emoji is cleared
+    return cfg["playlist"]["name_template"].format(
+        artist=pool.seed_artist_name.lower())
 
 
 def description_for(pool: Pool, cfg: dict, selected_count: int | None = None) -> str:

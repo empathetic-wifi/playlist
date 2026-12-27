@@ -88,9 +88,8 @@ def test_create_playlist_public_noncollaborative_and_return_shape():
                    "added_count": 3}
     assert fake.created["public"] is True
     assert fake.created["collaborative"] is False
-    assert fake.created["name"] == "seed is so niche 🪐"
-    assert fake.created["description"] == \
-        "the first 1 are the universe; the rest is the full discography."
+    assert fake.created["name"] == "seed is so niche"
+    assert fake.created["description"] == "make yours at imsoniche.com 🎧"
     assert len(fake.created["description"]) <= 300
 
 

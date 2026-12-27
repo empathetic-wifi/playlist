@@ -5,15 +5,13 @@
 
 playlist:
   size: 100                      # scored tracks in the output (seed discography is appended after)
-  # Brand: imsoniche (imsoniche.com). Artist name is lowercased in code;
-  # {emoji} is filled from `emoji` below (clear it for no emoji).
-  name_template: "{artist} is so niche {emoji}"
-  emoji: "🪐"                    # TUNABLE: emoji appended to every playlist name
-  # Minimal description: just the split marker — the scored universe
-  # first, then the full discography. No branding line, no date.
-  # Spotify caps playlist descriptions at 300 characters; the rendered
-  # description is truncated to that limit in code.
-  description_template: "the first {size} are the universe; the rest is the full discography."
+  # Brand: imsoniche (imsoniche.com). Artist name is lowercased in code.
+  # No emoji in the name — just "<artist> is so niche".
+  name_template: "{artist} is so niche"
+  # Description is editorial, not informational: one fun line pointing
+  # at the site. Spotify caps playlist descriptions at 300 characters;
+  # the rendered description is truncated to that limit in code.
+  description_template: "make yours at imsoniche.com 🎧"
 
 output:
   public: true                   # finished playlists are public

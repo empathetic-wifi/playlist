@@ -67,7 +67,7 @@ def test_first_run_creates_and_registers(registry):
                    "track_count": 3, "added_count": 3}
     assert fake.playlists["pl1"] == ["9", "d1", "d2"]
     assert registry.get("s") == "pl1"
-    assert fake.created[0]["name"] == "olivia dean is so niche 🪐"
+    assert fake.created[0]["name"] == "olivia dean is so niche"
 
 
 def test_second_run_adds_only_net_new_and_removes_nothing(registry):
@@ -109,11 +109,11 @@ def test_registry_hit_with_deleted_playlist_recreates(registry):
     assert registry.get("s") == "pl2"  # registry updated to the fresh playlist
 
 
-def test_name_lowercases_artist_and_appends_emoji():
-    assert name_for(pool(), CFG) == "olivia dean is so niche 🪐"
+def test_name_lowercases_artist_no_emoji():
+    assert name_for(pool(), CFG) == "olivia dean is so niche"
 
 
-def test_description_is_only_the_split_marker():
+def test_description_is_the_imsoniche_line():
     text = description_for(pool(), CFG, selected_count=100)
-    assert text == "the first 100 are the universe; the rest is the full discography."
+    assert text == "make yours at imsoniche.com 🎧"
     assert len(text) <= 300
