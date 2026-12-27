@@ -24,6 +24,15 @@ def _load_secret(name_env: str) -> str:
     return _secrets.get_secret_value(SecretId=os.environ[name_env])["SecretString"]
 
 
+def _store_refresh_token(value: str) -> None:
+    """Write back a rotated Spotify refresh token (see
+    SpotifyClient.from_credentials): the new value replaces the
+    stored one in its own secret, nothing else is touched."""
+    _secrets.put_secret_value(
+        SecretId=os.environ["SPOTIFY_REFRESH_TOKEN_NAME"],
+        SecretString=value)
+
+
 def handler(event, context):
     from playlist.config import load_config
     from playlist.graph.builder import GraphBuilder
@@ -43,7 +52,8 @@ def handler(event, context):
             client_id=cfg["spotify"]["client_id"],
             client_secret=_load_secret("SPOTIFY_CLIENT_SECRET_NAME"),
             refresh_token=_load_secret("SPOTIFY_REFRESH_TOKEN_NAME"),
-            page_size=int(cfg["sources"]["spotify"]["page_size"]))
+            page_size=int(cfg["sources"]["spotify"]["page_size"]),
+            on_refresh_token=_store_refresh_token)
         builder = GraphBuilder(
             spotify=spotify,
             deezer=DeezerClient(rate_limit_per_sec=float(cfg["sources"]["deezer"]["rate_limit_per_sec"])),

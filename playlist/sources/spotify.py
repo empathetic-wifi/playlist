@@ -10,7 +10,7 @@ from __future__ import annotations
 import base64
 import os
 import urllib.parse
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from .http import get_json, post_json, SourceError
 
@@ -25,10 +25,23 @@ class SpotifyClient:
 
     @classmethod
     def from_credentials(cls, client_id: str, client_secret: str,
-                         refresh_token: str, page_size: int = 50) -> "SpotifyClient":
+                         refresh_token: str, page_size: int = 50,
+                         on_refresh_token: Callable[[str], None] | None = None
+                         ) -> "SpotifyClient":
         """Exchange a refresh token for an access token. The Lambda
         handlers call this with the client ID from config and the
-        secret/token fetched from Secrets Manager."""
+        secret/token fetched from Secrets Manager.
+
+        Rotation: Spotify may return a NEW refresh_token in the
+        refresh response, and the presented one may then be
+        invalidated. When the response carries a refresh_token
+        different from the one presented, on_refresh_token(new_value)
+        is invoked so the caller can persist it (the Lambda handlers
+        write it back to Secrets Manager); discarding it would let
+        the stored token silently die. A callback failure propagates:
+        a loud failed mint beats a silently stale stored token. The
+        local-CLI path (from_env) passes no callback and never writes
+        anywhere."""
         basic = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
         import urllib.request
         data = urllib.parse.urlencode(
@@ -38,8 +51,11 @@ class SpotifyClient:
             "Content-Type": "application/x-www-form-urlencoded"})
         import json as _json
         with urllib.request.urlopen(req, timeout=30) as res:
-            token = _json.loads(res.read().decode())["access_token"]
-        return cls(token, page_size=page_size)
+            body = _json.loads(res.read().decode())
+        rotated = body.get("refresh_token")
+        if on_refresh_token is not None and rotated and rotated != refresh_token:
+            on_refresh_token(rotated)
+        return cls(body["access_token"], page_size=page_size)
 
     @classmethod
     def from_env(cls, page_size: int = 50) -> "SpotifyClient":
