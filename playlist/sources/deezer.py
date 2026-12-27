@@ -33,3 +33,17 @@ class DeezerClient:
 
     def track(self, deezer_track_id: int | str) -> dict:
         return get_json(f"{API}/track/{deezer_track_id}", limiter=self.limiter)
+
+    def track_by_isrc(self, isrc: str) -> dict | None:
+        """Look a track up by ISRC (the popularity provider's join key
+        between a Spotify candidate and its Deezer rank). Returns None
+        when Deezer has no match or answers with an error payload."""
+        if not isrc:
+            return None
+        res = get_json(f"{API}/track/isrc:{isrc}", limiter=self.limiter)
+        if not res or res.get("error") or not res.get("id"):
+            return None
+        return res
+
+    def artist(self, deezer_artist_id: int | str) -> dict:
+        return get_json(f"{API}/artist/{deezer_artist_id}", limiter=self.limiter)

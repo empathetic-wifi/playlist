@@ -123,8 +123,9 @@ def cmd_dry_run(args) -> int:
         base = float(scfg["weight_related"]) * a.get("related", 0.0) \
             + float(scfg["weight_new"]) * a.get("new", 0.0)
         stats = pool.artist_stats.get(cand.track.artist_ids[0], {}) if cand.track.artist_ids else {}
-        penalty = popularity_penalty(cand.track.popularity, int(stats.get("popularity", 0)),
-                                     int(stats.get("followers", 0)), cfg)
+        penalty = popularity_penalty(cand.track.popularity, stats.get("popularity"),
+                                     stats.get("followers"), cfg,
+                                     followers_log10_ref=stats.get("followers_log10_ref"))
         sig = cfg["significance"]
         override = bool(sig["enabled"]) and a.get("is_significant", 0.0) >= float(sig["threshold"])
         scored.append(ScoredTrack(candidate=cand, related=a.get("related", 0.0), new=a.get("new", 0.0),
