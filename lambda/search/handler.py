@@ -1,0 +1,70 @@
+"""Search Lambda: GET /search?q=<name>&limit=<n> -> the artist
+picker's candidate list.
+
+The picker lives on the imsoniche.com frontend (not in this repo);
+it shows these candidates, the user picks one, and every downstream
+build request carries the picked artist's Spotify ID — never a name
+string, because same-name artists are exactly what the picker
+exists to disambiguate.
+
+Returns 200 {"artists": [{id, name, image_url, followers,
+popularity, genres}, ...]} ordered by popularity descending.
+Missing/empty q -> 400. Spotify access uses the operator account's
+credentials from Secrets Manager, the same pattern as the scorer.
+"""
+import json
+import os
+
+
+def _make_spotify():
+    """Operator-auth Spotify client, credentials from Secrets
+    Manager. Kept behind one function so tests can substitute a
+    fake client (and so boto3 is only imported inside Lambda)."""
+    import boto3
+
+    secrets = boto3.client("secretsmanager")
+    secret = json.loads(secrets.get_secret_value(
+        SecretId=os.environ["SPOTIFY_SECRET_NAME"])["SecretString"])
+    os.environ.setdefault("SPOTIFY_CLIENT_ID", secret.get("client_id", ""))
+    os.environ.setdefault("SPOTIFY_CLIENT_SECRET", secret.get("client_secret", ""))
+    os.environ.setdefault("SPOTIFY_REFRESH_TOKEN", secret.get("refresh_token", ""))
+
+    from playlist.config import load_config
+    from playlist.sources.spotify import SpotifyClient
+
+    cfg = load_config()
+    return SpotifyClient.from_env(page_size=int(cfg["sources"]["spotify"]["page_size"]))
+
+
+def _search_limits() -> tuple[int, int]:
+    try:
+        from playlist.config import load_config
+        scfg = load_config().get("search", {})
+    except Exception:
+        scfg = {}
+    return int(scfg.get("default_limit", 10)), int(scfg.get("max_limit", 50))
+
+
+def _respond(status: int, payload: dict) -> dict:
+    return {"statusCode": status,
+            "headers": {"Content-Type": "application/json"},
+            "body": json.dumps(payload)}
+
+
+def handler(event, context=None):
+    params = (event or {}).get("queryStringParameters") or {}
+    q = (params.get("q") or "").strip()
+    if not q:
+        return _respond(400, {"error": "missing or empty 'q' query parameter"})
+    default_limit, max_limit = _search_limits()
+    raw_limit = params.get("limit")
+    if raw_limit is None:
+        limit = default_limit
+    else:
+        try:
+            limit = int(raw_limit)
+        except (TypeError, ValueError):
+            return _respond(400, {"error": "'limit' must be an integer"})
+    limit = max(1, min(limit, max_limit))
+    artists = _make_spotify().search_artists(q, limit=limit)
+    return _respond(200, {"artists": artists})

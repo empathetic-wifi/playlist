@@ -65,6 +65,21 @@ class SpotifyClient:
                 return it
         return items[0] if items else None
 
+    def search_artists(self, query: str, limit: int = 10) -> list[dict]:
+        """All matching artists for the picker, as candidate dicts
+        (see artist_candidate), ordered by popularity descending —
+        Spotify's relevance order breaks popularity ties (stable
+        sort). Unlike search_artist (internal, exact-name), this
+        keeps every match: the picker exists so the user can choose
+        between same-name artists, and the build keys off the picked
+        artist's id, never the name string."""
+        limit = max(1, min(int(limit), 50))  # Spotify search limit ceiling
+        res = self._get("/search", {"q": query, "type": "artist", "limit": limit})
+        items = (res.get("artists") or {}).get("items", [])
+        out = [artist_candidate(it) for it in items]
+        out.sort(key=lambda a: a["popularity"], reverse=True)
+        return out[:limit]
+
     def artist(self, artist_id: str) -> dict:
         return self._get(f"/artists/{artist_id}")
 
@@ -109,6 +124,25 @@ class SpotifyClient:
             post_json(f"{API}/playlists/{playlist_id}/items",
                       {"uris": uris[i:i + 100]},
                       headers={"Authorization": f"Bearer {self._token}"})
+
+
+def artist_candidate(a: dict) -> dict:
+    """Normalise a Spotify artist object into the picker candidate
+    shape: {id, name, image_url, followers, popularity, genres}.
+    image_url is the image closest to 300px wide (dropdown-sized),
+    or None when the artist has no image."""
+    images = [im for im in (a.get("images") or []) if im.get("url")]
+    image_url = None
+    if images:
+        image_url = min(images, key=lambda im: abs((im.get("width") or 0) - 300))["url"]
+    return {
+        "id": a.get("id", ""),
+        "name": a.get("name", ""),
+        "image_url": image_url,
+        "followers": int((a.get("followers") or {}).get("total", 0) or 0),
+        "popularity": int(a.get("popularity", 0) or 0),
+        "genres": list(a.get("genres") or []),
+    }
 
 
 def track_from_spotify(t: dict, album: dict | None = None) -> dict:

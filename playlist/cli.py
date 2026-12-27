@@ -3,6 +3,9 @@
   run      Full live flow (needs SPOTIFY_*, DISCOGS_TOKEN, TYPESAFE_API_KEY
            in the environment): build pool -> score -> select -> create playlist.
   build    Live graph build only; writes the pool JSON to the cache dir.
+  search   Artist picker candidates for a name fragment (needs SPOTIFY_*):
+           prints id, name, followers, popularity for every match — the
+           same list the GET /search endpoint returns.
   dry-run  Fixture-driven end-to-end run with NO vendor calls: the fixture
            supplies a pool (seed discography + candidates with tie facts and
            per-track fixture Jev scores). Exercises dedup, scoring math,
@@ -53,6 +56,20 @@ def cmd_build(args) -> int:
     for w in pool.warnings:
         print(f"warning: {w}")
     print(f"pool written: {path}")
+    return 0
+
+
+def cmd_search(args) -> int:
+    cfg = load_config(args.config)
+    from .sources.spotify import SpotifyClient
+    spotify = SpotifyClient.from_env(page_size=int(cfg["sources"]["spotify"]["page_size"]))
+    scfg = cfg.get("search", {})
+    limit = args.limit if args.limit is not None else int(scfg.get("default_limit", 10))
+    artists = spotify.search_artists(args.query, limit=limit)
+    for a in artists:
+        print(f"{a['id']}  {a['name']}  followers={a['followers']:,}  popularity={a['popularity']}")
+    if not artists:
+        print("no matching artists")
     return 0
 
 
@@ -133,6 +150,10 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("run", "build"):
         p = sub.add_parser(name)
         p.add_argument("artist", help="seed artist name")
+    p = sub.add_parser("search")
+    p.add_argument("query", help="artist name fragment to search for")
+    p.add_argument("--limit", type=int, default=None,
+                   help="max candidates (default: config search.default_limit)")
     p = sub.add_parser("dry-run")
     p.add_argument("--fixture", required=True, help="fixture pool JSON")
     args = ap.parse_args(argv)
@@ -140,6 +161,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_run(args)
     if args.command == "build":
         return cmd_build(args)
+    if args.command == "search":
+        return cmd_search(args)
     return cmd_dry_run(args)
 
 

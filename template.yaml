@@ -65,6 +65,29 @@ Resources:
             Path: /universes
             Method: post
 
+  SearchFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: lambda.search.handler.handler
+      Timeout: 60
+      MemorySize: 512
+      Environment:
+        Variables:
+          SPOTIFY_SECRET_NAME: playlist/spotify
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource:
+                - !Ref SpotifySecret
+      Events:
+        SearchArtists:
+          Type: Api
+          Properties:
+            Path: /search
+            Method: get
+
   GraphBuilderFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -118,6 +141,9 @@ Outputs:
   ApiUrl:
     Description: "POST /universes endpoint"
     Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/universes"
+  SearchUrl:
+    Description: "GET /search artist picker endpoint"
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/search"
   PoolBucketName:
     Value: !Ref PoolBucket
   BuildQueueUrl:
