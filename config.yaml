@@ -15,7 +15,8 @@ playlist:
 
 search:
   default_limit: 10              # picker candidates returned when the caller doesn't specify a limit
-  max_limit: 50                  # Spotify search ceiling; requested limits are clamped to this
+  max_limit: 10                  # Personal-tier Spotify apps cap search at 10 results per request
+                                 # (Dec 2026 tier rules); requested limits are clamped to this
 
 output:
   public: true                   # finished playlists are public
@@ -28,16 +29,26 @@ scoring:
   weight_related: 0.6            # TUNABLE: Jev "related" score weight
   weight_new: 0.4                # TUNABLE: Jev "new" (taste-expansion) score weight
   concurrency: 8                 # parallel Jev calls
+  batch_size: 25                 # tracks per batched Jev call; a failed block falls back to
+                                 # per-track calls for its tracks. 1 disables batching.
   max_retries: 2                 # per-track scoring retries before the track is skipped (partial failure is tolerated)
 
 popularity:
-  # Popularity is math, not judgment: Spotify 0-100 popularity for the
-  # track and its primary artist, plus the artist's follower count,
-  # combine into a novelty penalty in [0, max_penalty].
+  # Popularity is math, not judgment: 0-100 popularity for the track
+  # and its primary artist, plus the artist's follower count, combine
+  # into a novelty penalty in [0, max_penalty]. Each field resolves
+  # Spotify -> Deezer (the Personal-tier Spotify app returns none of
+  # them); see playlist/graph/popularity_provider.py.
   track_popularity_weight: 0.5   # TUNABLE
   artist_popularity_weight: 0.3  # TUNABLE
   followers_weight: 0.2          # TUNABLE
   followers_log10_ref: 7.0       # TUNABLE: log10(followers) at which the follower term saturates (10M followers)
+  deezer_followers_log10_ref: 6.5  # TUNABLE: same saturation point on Deezer's nb_fan scale, used
+                                 # only when the follower count came from Deezer (the Personal-tier
+                                 # Spotify app returns no followers). Deezer fan counts run roughly
+                                 # an order of magnitude below Spotify followers for comparable
+                                 # artists, so saturation starts at ~3.2M fans. Starting value —
+                                 # recalibrate from real pool data.
   max_penalty: 0.7               # TUNABLE: a maximally popular track keeps at least 30% of its base score
 
 significance:
@@ -71,5 +82,8 @@ sources:
 cache:
   ttl_hours: 168                 # candidate-pool cache TTL (7 days)
   local_dir: "pool-cache"        # local cache dir; in Lambda this is the S3 bucket key prefix "pools/"
-  registry_file: "registry.json" # canonical-playlist registry (seed artist id -> playlist id):
-                                 # this file inside local_dir locally, this key in the bucket in Lambda
+  registry_file: "registry.json" # LOCAL CLI ONLY: the local canonical-playlist registry file.
+                                 # Lambda no longer uses a single registry blob: it keeps one
+                                 # record per artist at registry/<artist_id>.json plus one run
+                                 # record per run at runs/<artist_id>/<timestamp>.json in the
+                                 # pool bucket (see playlist/runs.py).

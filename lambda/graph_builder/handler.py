@@ -52,14 +52,33 @@ def handler(event, context):
                                           rate_limit_per_sec=float(cfg["sources"]["musicbrainz"]["rate_limit_per_sec"])),
             discogs=DiscogsClient.from_env(rate_limit_per_min=int(cfg["sources"]["discogs"]["rate_limit_per_min"])),
             extra_sources=[ProRepertorySource(), WhoSampledSource(), SecondHandSongsSource()],
+            cfg=cfg,
         )
         pool = builder.build(artist or None, artist_id=artist_id or None)
         key = f"pools/{pool.seed_artist_id}.json"
         _s3.put_object(Bucket=os.environ["POOL_BUCKET"], Key=key,
                        Body=json.dumps(pool.to_dict()).encode("utf-8"),
                        ContentType="application/json")
+        # Run record: update the request Lambda's record when the job
+        # carries its key; a name-only job has none, so start the
+        # record here, keyed by the resolved seed ID.
+        from playlist.runs import S3RunStore, new_run
+        store = S3RunStore(os.environ["POOL_BUCKET"], s3_client=_s3)
+        run_key = msg.get("run_key")
+        if run_key:
+            store.update_run(run_key, status="building",
+                             artist_id=pool.seed_artist_id,
+                             artist_name=pool.seed_artist_name,
+                             warnings=list(getattr(pool, "warnings", [])))
+        else:
+            run_key, record = new_run(pool.seed_artist_id, job_id=msg.get("job_id"),
+                                      artist_name=pool.seed_artist_name)
+            record["status"] = "building"
+            record["warnings"] = list(getattr(pool, "warnings", []))
+            store.write_run(run_key, record)
         payload = {"job_id": msg.get("job_id"), "artist": pool.seed_artist_name,
-                   "artist_id": pool.seed_artist_id, "pool_key": key}
+                   "artist_id": pool.seed_artist_id, "pool_key": key,
+                   "run_key": run_key}
         if os.environ.get("SCORER_FUNCTION_NAME"):
             _lambda.invoke(FunctionName=os.environ["SCORER_FUNCTION_NAME"],
                            InvocationType="Event",

@@ -55,15 +55,43 @@ Resources:
       Environment:
         Variables:
           QUEUE_URL: !Ref BuildQueue
+          POOL_BUCKET: !Ref PoolBucket
       Policies:
         - SQSSendMessagePolicy:
             QueueName: !GetAtt BuildQueue.QueueName
+        - Statement:   # write the "queued" run record the status endpoint polls
+            - Effect: Allow
+              Action:
+                - s3:PutObject
+                - s3:GetObject
+              Resource:
+                - !Sub "${PoolBucket.Arn}/runs/*"
       Events:
         CreateUniverse:
           Type: Api
           Properties:
             Path: /universes
             Method: post
+
+  StatusFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: lambda.status.handler.handler
+      Timeout: 30
+      MemorySize: 512
+      Environment:
+        Variables:
+          POOL_BUCKET: !Ref PoolBucket
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref PoolBucket
+      Events:
+        GetUniverse:
+          Type: Api
+          Properties:
+            Path: /universes/{artist_id}
+            Method: get
 
   SearchFunction:
     Type: AWS::Serverless::Function
@@ -137,9 +165,41 @@ Resources:
                 - !Ref SpotifySecret
                 - !Ref TypeSafeSecret
 
+  # Log retention: 30 days on every function's log group. SAM does
+  # not set retention by default (groups otherwise never expire);
+  # explicit LogGroup resources are the reliable way to pin it.
+  RequestLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${RequestFunction}"
+      RetentionInDays: 30
+  StatusLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${StatusFunction}"
+      RetentionInDays: 30
+  SearchLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${SearchFunction}"
+      RetentionInDays: 30
+  GraphBuilderLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${GraphBuilderFunction}"
+      RetentionInDays: 30
+  ScorerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ScorerFunction}"
+      RetentionInDays: 30
+
 Outputs:
   ApiUrl:
     Description: "POST /universes endpoint"
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/universes"
+  StatusUrl:
+    Description: "GET /universes/{artist_id} run-status endpoint"
     Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/universes"
   SearchUrl:
     Description: "GET /search artist picker endpoint"
