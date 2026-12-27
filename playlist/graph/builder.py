@@ -180,16 +180,7 @@ class GraphBuilder:
             for t in self._discography(sp_id):
                 if t.id in seed_track_ids:
                     continue
-                track_ties = list(ties)
-                if seed_id in t.artist_ids:  # seed features on the candidate track itself
-                    track_ties = track_ties + assemble_tie_facts([{
-                        "person_name": seed_name, "person_id": seed_id,
-                        "role": "Featuring", "via": f"seed artist credited on '{t.title}'",
-                        "link_type": "featured"}])
-                    # The seed is not a tie to itself for scoring; keep the
-                    # linked artist's ties, which are already in the list.
-                    track_ties = ties
-                candidates.append(Candidate(track=t, ties=track_ties))
+                candidates.append(Candidate(track=t, ties=list(ties)))
 
         # Dedup candidates by recording, preserving first occurrence.
         seen_keys: dict[tuple, int] = {}
