@@ -12,8 +12,9 @@ popularity, genres}, ...]} ordered by popularity descending.
 Missing/empty q -> 400. Spotify access uses the operator account's
 credentials from Secrets Manager, the same pattern as the scorer.
 """
-import json
 import os
+
+from playlist.responses import respond
 
 
 def _make_spotify():
@@ -58,17 +59,11 @@ def _search_limits() -> tuple[int, int]:
     return int(scfg.get("default_limit", 10)), int(scfg.get("max_limit", 50))
 
 
-def _respond(status: int, payload: dict) -> dict:
-    return {"statusCode": status,
-            "headers": {"Content-Type": "application/json"},
-            "body": json.dumps(payload)}
-
-
 def handler(event, context=None):
     params = (event or {}).get("queryStringParameters") or {}
     q = (params.get("q") or "").strip()
     if not q:
-        return _respond(400, {"error": "missing or empty 'q' query parameter"})
+        return respond(400, {"error": "missing or empty 'q' query parameter"})
     default_limit, max_limit = _search_limits()
     raw_limit = params.get("limit")
     if raw_limit is None:
@@ -77,7 +72,7 @@ def handler(event, context=None):
         try:
             limit = int(raw_limit)
         except (TypeError, ValueError):
-            return _respond(400, {"error": "'limit' must be an integer"})
+            return respond(400, {"error": "'limit' must be an integer"})
     limit = max(1, min(limit, max_limit))
     artists = _make_spotify().search_artists(q, limit=limit)
-    return _respond(200, {"artists": artists})
+    return respond(200, {"artists": artists})
