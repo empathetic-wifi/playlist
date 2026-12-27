@@ -57,9 +57,10 @@ class GraphBuilder:
             if alb.get("id") in seen_albums:
                 continue
             seen_albums.add(alb.get("id"))
-            full = self.spotify.tracks([t["id"] for t in self.spotify.album_tracks(alb["id"])]) \
-                if hasattr(self.spotify, "tracks") else []
-            raw = full or self.spotify.album_tracks(alb["id"])
+            stubs = self.spotify.album_tracks(alb["id"])
+            # Album-track stubs lack popularity/ISRC; enrich via /tracks when available.
+            raw = self.spotify.tracks([t["id"] for t in stubs]) if hasattr(self.spotify, "tracks") else stubs
+            raw = raw or stubs
             for t in sorted(raw, key=lambda x: x.get("track_number", 0)):
                 tracks.append(Track.from_dict(track_from_spotify(t, alb)))
         return dedup_tracks(tracks)
