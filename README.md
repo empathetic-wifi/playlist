@@ -36,12 +36,31 @@ the seed artist's complete discography.
    in code: a per-artist cap and per-credit-type floors, both from
    config. A pool smaller than 100 ships what it has.
 5. **Output.** A public, non-collaborative playlist under the operator
-   Spotify account: the scored 100 first (score order), then the
+   Spotify account, named for the imsoniche brand (imsoniche.com):
+   `<artist> is so niche <emoji>`, artist name lowercased, emoji from
+   config. Contents: the scored 100 first (score order), then the
    seed's full discography (release order, album track order
-   preserved). The description marks the split and is held to
-   Spotify's 300-character limit. No custom cover image in v1.
-   Explicit tracks are included unfiltered; unplayable tracks are
-   skipped. The result is `{playlist_id, playlist_url, track_count}`.
+   preserved). The description is minimal — just the split marker
+   ("the first 100 are the universe; the rest is the full
+   discography."), no branding line, no date — held to Spotify's
+   300-character limit. No custom cover image in v1. Explicit tracks
+   are included unfiltered; unplayable tracks are skipped. The result
+   is `{playlist_id, playlist_url, track_count, added_count}`.
+6. **Canonical, additive-only.** One playlist per seed artist, ever.
+   A registry JSON in the pool-cache storage (a `registry.json` file
+   in the local cache dir locally, the `registry.json` key in the S3
+   bucket in Lambda — a file in the existing storage layer, not a
+   database) maps seed artist id → playlist id. The first run for an
+   artist creates the playlist; a re-run fetches its current tracks
+   and appends only the intended tracks not already present, in
+   intended order. **Re-runs never remove, reorder, clear, or replace
+   anything**, so repeat runs grow the playlist beyond the initial
+   100 + discography as new qualifying tracks appear — nothing is
+   ever removed by a re-run. If the registered playlist was deleted
+   on Spotify, a fresh one is created and the registry updated. Name
+   and description are set at creation only. `track_count` is the
+   playlist's total after the run; `added_count` is what that run
+   appended (0 when already up to date).
 
 Out of scope for v1: touring accompaniment, influence claims,
 uncredited/ghost credits, institutional ties, mentor/co-sign links,
@@ -79,7 +98,8 @@ Lambda entry points and a local CLI:
 - `playlist/sources/` — one client per source, shared HTTP/rate-limit helper.
 - `playlist/graph/` — pool builder (identity resolution, dedup,
   popularity math, tie-fact assembly), pool cache (local dir, or the
-  `pools/` prefix in S3 with the same layout).
+  `pools/` prefix in S3 with the same layout), and the canonical
+  playlist registry (`registry.json` in the same storage).
 - `playlist/jev_client.py` — the TypeSafe (Jev) client: auth, call,
   retry, parse. Plumbing only; no rubric or product logic.
 - `playlist/scoring/` — the rubric (`rubric.md`) and the scorer
@@ -88,8 +108,9 @@ Lambda entry points and a local CLI:
 - `playlist/output/` — playlist ordering and creation.
 - `lambda/request/` — `POST /universes` → SQS job (202 + job id).
 - `lambda/graph_builder/` — SQS-driven pool build → S3 → invokes the scorer.
-- `lambda/scorer/` — pool → scores → selection → playlist; returns
-  `{playlist_id, playlist_url, track_count}`.
+- `lambda/scorer/` — pool → scores → selection → playlist (create or
+  additive update via the registry); returns
+  `{playlist_id, playlist_url, track_count, added_count}`.
 
 Infrastructure is `template.yaml` (AWS SAM) — the v1 choice so the
 repo stays single-language with one template. Secrets are referenced
@@ -109,11 +130,12 @@ same TypeSafe API fix is needed in both copies.
 ## Config
 
 Every fixed value lives in `config.yaml` at the repo root — playlist
-size (100), name/description templates, output flags, related/new
-weights, popularity penalty parameters, the significance-override
-threshold, per-artist cap, per-credit-type floors, source rate
-limits, and cache TTL. Values marked TUNABLE are sensible starting
-points. Config is a file in the repo, never a database.
+size (100), name/description templates and the name emoji, output
+flags, related/new weights, popularity penalty parameters, the
+significance-override threshold, per-artist cap, per-credit-type
+floors, source rate limits, cache TTL, and the registry file name.
+Values marked TUNABLE are sensible starting points. Config is a file
+in the repo, never a database.
 
 ## Run locally
 
