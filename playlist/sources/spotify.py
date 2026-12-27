@@ -80,8 +80,14 @@ class SpotifyClient:
         out.sort(key=lambda a: a["popularity"], reverse=True)
         return out[:limit]
 
-    def artist(self, artist_id: str) -> dict:
+    def get_artist(self, artist_id: str) -> dict:
+        """Fetch one artist directly by Spotify ID — the seed
+        resolution path for picker-picked artists, where the ID is
+        known and no name search is involved."""
         return self._get(f"/artists/{artist_id}")
+
+    def artist(self, artist_id: str) -> dict:
+        return self.get_artist(artist_id)
 
     def artist_albums(self, artist_id: str) -> list[dict]:
         return list(self._paged(f"/artists/{artist_id}/albums",

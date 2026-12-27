@@ -3,6 +3,9 @@
   run      Full live flow (needs SPOTIFY_*, DISCOGS_TOKEN, TYPESAFE_API_KEY
            in the environment): build pool -> score -> select -> create playlist.
   build    Live graph build only; writes the pool JSON to the cache dir.
+           Both take the seed as a positional artist name, or preferably
+           --artist-id <spotify artist id> (the picker path: the seed is
+           fetched by ID, no name search; the ID wins if both are given).
   search   Artist picker candidates for a name fragment (needs SPOTIFY_*):
            prints id, name, followers, popularity for every match — the
            same list the GET /search endpoint returns.
@@ -46,7 +49,7 @@ def _live_builder(cfg):
 def cmd_build(args) -> int:
     cfg = load_config(args.config)
     builder, _ = _live_builder(cfg)
-    pool = builder.build(args.artist)
+    pool = builder.build(args.artist, artist_id=args.artist_id)
     from .graph.cache import LocalPoolCache
     cache = LocalPoolCache(cfg["cache"]["local_dir"], ttl_hours=float(cfg["cache"]["ttl_hours"]))
     path = cache.put(pool)
@@ -76,7 +79,7 @@ def cmd_search(args) -> int:
 def cmd_run(args) -> int:
     cfg = load_config(args.config)
     builder, spotify = _live_builder(cfg)
-    pool = builder.build(args.artist)
+    pool = builder.build(args.artist, artist_id=args.artist_id)
     from .jev_client import JevClient
     from .scoring.scorer import Scorer
     from .selection.select import select_top
@@ -149,7 +152,10 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="command", required=True)
     for name in ("run", "build"):
         p = sub.add_parser(name)
-        p.add_argument("artist", help="seed artist name")
+        p.add_argument("artist", nargs="?", default=None,
+                       help="seed artist name (fallback; prefer --artist-id)")
+        p.add_argument("--artist-id", default=None,
+                       help="Spotify artist ID of the seed (picker path; wins over the name)")
     p = sub.add_parser("search")
     p.add_argument("query", help="artist name fragment to search for")
     p.add_argument("--limit", type=int, default=None,
@@ -157,6 +163,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("dry-run")
     p.add_argument("--fixture", required=True, help="fixture pool JSON")
     args = ap.parse_args(argv)
+    if args.command in ("run", "build") and not args.artist and not args.artist_id:
+        ap.error(f"{args.command} requires an artist name or --artist-id")
     if args.command == "run":
         return cmd_run(args)
     if args.command == "build":

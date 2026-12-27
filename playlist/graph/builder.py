@@ -1,8 +1,16 @@
 """Graph builder: seed artist -> candidate pool (1 hop).
 
 Steps:
-  1. Resolve the seed artist on Spotify (exact-name match preferred;
-     Spotify search returns wrong artists for common names).
+  1. Resolve the seed artist on Spotify. Primary path: the picker
+     supplies a Spotify artist ID and the artist is fetched directly
+     by ID (get_artist) — canonical name, popularity, followers and
+     genres all come from that record, and no name search happens.
+     Fallback path (bare name input): exact-name match preferred,
+     since Spotify search returns wrong artists for common names.
+     Note the name-based sources below (MusicBrainz, Discogs, Deezer,
+     stub sources) still search by the seed's canonical name even on
+     the ID path — they have no Spotify-ID key to look up by; the
+     name they search is the one fetched from the ID's record.
   2. Enumerate the seed's full discography from Spotify, in release
      order with album track order preserved, deduped by recording.
   3. Collect links from the seed to other artists, 1 hop only:
@@ -148,12 +156,26 @@ class GraphBuilder:
         return linked
 
     # -- build ---------------------------------------------------------
-    def build(self, seed_artist_name: str) -> Pool:
+    def build(self, seed_artist_name: str | None = None,
+              artist_id: str | None = None) -> Pool:
+        """Build the pool for a seed given by Spotify artist ID
+        (primary — the picker path) or by name (fallback). When both
+        are given, the ID wins and the name is ignored."""
         warnings: list[str] = []
-        seed = self.spotify.search_artist(seed_artist_name)
-        if not seed:
-            raise ValueError(f"seed artist not found on Spotify: {seed_artist_name}")
-        seed_id, seed_name = seed["id"], seed["name"]
+        if artist_id:
+            # Direct fetch by ID; never a name search. getattr keeps
+            # duck-typed clients that only expose .artist() working.
+            fetch = getattr(self.spotify, "get_artist", None) or self.spotify.artist
+            seed = fetch(artist_id)
+            if not seed:
+                raise ValueError(f"seed artist not found on Spotify by ID: {artist_id}")
+        elif seed_artist_name:
+            seed = self.spotify.search_artist(seed_artist_name)
+            if not seed:
+                raise ValueError(f"seed artist not found on Spotify: {seed_artist_name}")
+        else:
+            raise ValueError("build requires a seed artist_id or a seed artist name")
+        seed_id, seed_name = seed.get("id") or artist_id, seed["name"]
         artist_stats = {seed_id: {"popularity": seed.get("popularity", 0),
                                   "followers": (seed.get("followers") or {}).get("total", 0)}}
         seed_tracks = self._discography(seed_id)

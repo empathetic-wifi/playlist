@@ -1,6 +1,9 @@
 """Graph builder Lambda: SQS-driven. Builds the candidate pool for
 the requested artist and writes it to the pool cache bucket under
-pools/<slug>.json, then invokes the scorer Lambda with the pool key.
+pools/<seed artist id>.json (keyed by Spotify ID, never the name),
+then invokes the scorer Lambda with the pool key. The job message
+carries artist_id (primary, from the picker) and/or artist (name
+fallback); when both are present the ID wins in the builder.
 Secrets are read from Secrets Manager by name (env vars hold secret
 NAMES, never values)."""
 import json
@@ -32,7 +35,8 @@ def handler(event, context):
     results = []
     for record in event.get("Records", []):
         msg = json.loads(record["body"])
-        artist = msg["artist"]
+        artist = (msg.get("artist") or "").strip()
+        artist_id = (msg.get("artist_id") or "").strip()
         spotify_secret = _load_secret("SPOTIFY_SECRET_NAME")
         discogs_secret = _load_secret("DISCOGS_SECRET_NAME")
         os.environ.setdefault("SPOTIFY_CLIENT_ID", spotify_secret.get("client_id", ""))
@@ -49,13 +53,13 @@ def handler(event, context):
             discogs=DiscogsClient.from_env(rate_limit_per_min=int(cfg["sources"]["discogs"]["rate_limit_per_min"])),
             extra_sources=[ProRepertorySource(), WhoSampledSource(), SecondHandSongsSource()],
         )
-        pool = builder.build(artist)
-        slug = artist.lower().replace(" ", "-")
-        key = f"pools/{slug}.json"
+        pool = builder.build(artist or None, artist_id=artist_id or None)
+        key = f"pools/{pool.seed_artist_id}.json"
         _s3.put_object(Bucket=os.environ["POOL_BUCKET"], Key=key,
                        Body=json.dumps(pool.to_dict()).encode("utf-8"),
                        ContentType="application/json")
-        payload = {"job_id": msg.get("job_id"), "artist": artist, "pool_key": key}
+        payload = {"job_id": msg.get("job_id"), "artist": pool.seed_artist_name,
+                   "artist_id": pool.seed_artist_id, "pool_key": key}
         if os.environ.get("SCORER_FUNCTION_NAME"):
             _lambda.invoke(FunctionName=os.environ["SCORER_FUNCTION_NAME"],
                            InvocationType="Event",

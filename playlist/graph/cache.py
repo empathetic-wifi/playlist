@@ -1,6 +1,7 @@
-"""Candidate-pool cache: one JSON file per seed artist, in a local
-directory for local runs and under the pools/ key prefix in the S3
-bucket in Lambda (same layout).
+"""Candidate-pool cache: one JSON file per seed artist, keyed by
+the seed's Spotify artist ID (never the name — same-name artists
+must not collide), in a local directory for local runs and under
+the pools/ key prefix in the S3 bucket in Lambda (same layout).
 
 Also home to the canonical-playlist registry: a single registry JSON
 mapping seed artist Spotify id -> the artist's canonical playlist id,
@@ -17,8 +18,10 @@ from pathlib import Path
 from ..models import Pool
 
 
-def _key(artist_name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", artist_name.casefold()).strip("-") + ".json"
+def _key(artist_id: str) -> str:
+    # Spotify artist IDs are URL-safe base62; sanitise defensively
+    # and use the ID itself as the file name.
+    return re.sub(r"[^A-Za-z0-9_-]+", "-", artist_id).strip("-") + ".json"
 
 
 class LocalPoolCache:
@@ -26,15 +29,15 @@ class LocalPoolCache:
         self.dir = Path(directory)
         self.ttl_s = ttl_hours * 3600
 
-    def get(self, artist_name: str) -> Pool | None:
-        p = self.dir / _key(artist_name)
+    def get(self, artist_id: str) -> Pool | None:
+        p = self.dir / _key(artist_id)
         if not p.exists() or (time.time() - p.stat().st_mtime) > self.ttl_s:
             return None
         return Pool.from_dict(json.loads(p.read_text(encoding="utf-8")))
 
     def put(self, pool: Pool) -> Path:
         self.dir.mkdir(parents=True, exist_ok=True)
-        p = self.dir / _key(pool.seed_artist_name)
+        p = self.dir / _key(pool.seed_artist_id)
         p.write_text(json.dumps(pool.to_dict(), indent=1), encoding="utf-8")
         return p
 

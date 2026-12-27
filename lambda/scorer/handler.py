@@ -57,6 +57,6 @@ def handler(event, context):
         out = []
         for record in event["Records"]:
             msg = json.loads(record["body"])
-            out.append(_run(msg["artist"], msg["pool_key"]))
+            out.append(_run(msg.get("artist", ""), msg["pool_key"]))
         return {"results": out}
     return _run(event["artist"], event["pool_key"])
