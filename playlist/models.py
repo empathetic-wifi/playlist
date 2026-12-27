@@ -86,6 +86,8 @@ class Pool:
     seed_artist_name: str
     seed_discography: list[Track] = field(default_factory=list)   # release order, album track order preserved
     candidates: list[Candidate] = field(default_factory=list)     # deduped, non-seed tracks only
+    artist_stats: dict[str, dict] = field(default_factory=dict)   # spotify artist id -> {popularity, followers}
+    warnings: list[str] = field(default_factory=list)             # sources that failed/skipped during the build
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -93,6 +95,8 @@ class Pool:
             "seed_artist_name": self.seed_artist_name,
             "seed_discography": [t.to_dict() for t in self.seed_discography],
             "candidates": [c.to_dict() for c in self.candidates],
+            "artist_stats": self.artist_stats,
+            "warnings": self.warnings,
         }
 
     @classmethod
@@ -102,6 +106,8 @@ class Pool:
             seed_artist_name=d["seed_artist_name"],
             seed_discography=[Track.from_dict(t) for t in d.get("seed_discography", [])],
             candidates=[Candidate.from_dict(c) for c in d.get("candidates", [])],
+            artist_stats=d.get("artist_stats", {}),
+            warnings=d.get("warnings", []),
         )
 
 
