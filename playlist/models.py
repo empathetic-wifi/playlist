@@ -29,6 +29,7 @@ class Track:
     isrc: str = ""
     popularity: int = 0                    # Spotify 0-100
     explicit: bool = False
+    is_playable: bool = True
     version_markers: list[str] = field(default_factory=list)  # live | remix | remaster | sped_up | clean ...
 
     def to_dict(self) -> dict[str, Any]:

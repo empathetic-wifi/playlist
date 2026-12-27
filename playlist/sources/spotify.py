@@ -87,9 +87,10 @@ class SpotifyClient:
         return self._get("/me")["id"]
 
     def create_playlist(self, user_id: str, name: str, description: str,
-                        public: bool = True) -> dict:
+                        public: bool = True, collaborative: bool = False) -> dict:
         return post_json(f"{API}/users/{user_id}/playlists",
-                         {"name": name, "description": description, "public": public},
+                         {"name": name, "description": description,
+                          "public": public, "collaborative": collaborative},
                          headers={"Authorization": f"Bearer {self._token}"})
 
     def add_playlist_items(self, playlist_id: str, uris: list[str]) -> None:
@@ -117,4 +118,5 @@ def track_from_spotify(t: dict, album: dict | None = None) -> dict:
         "isrc": (t.get("external_ids") or {}).get("isrc", ""),
         "popularity": t.get("popularity", 0),
         "explicit": bool(t.get("explicit", False)),
+        "is_playable": bool(t.get("is_playable", True)),
     }

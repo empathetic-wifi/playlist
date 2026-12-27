@@ -5,7 +5,17 @@
 
 playlist:
   size: 100                      # scored tracks in the output (seed discography is appended after)
+  name_template: "{artist} universe"
+  # Spotify caps playlist descriptions at 300 characters; the rendered
+  # description is truncated to that limit in code.
   description_template: "{size} tracks from {artist}'s universe, followed by {artist}'s complete discography."
+
+output:
+  public: true                   # finished playlists are public
+  collaborative: false           # and non-collaborative, under the operator account
+  include_explicit: true         # explicit tracks are included, unfiltered
+  skip_unplayable: true          # unplayable / greyed-out tracks are skipped at creation
+  cover_image: null              # v1: no custom cover; Spotify's default album mosaic
 
 scoring:
   weight_related: 0.6            # TUNABLE: Jev "related" score weight
