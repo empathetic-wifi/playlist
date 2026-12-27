@@ -82,12 +82,10 @@ def cmd_dry_run(args) -> int:
     fixture_scores = {c["track"]["id"]: c.get("fixture_scores", {})
                       for c in raw.get("candidates", [])}
     pool = Pool.from_dict(raw)
-    from .graph.dedup import dedup_key
-    seen, deduped = set(), []
+    from .graph.dedup import is_duplicate
+    deduped = []
     for c in pool.candidates:
-        k = dedup_key(c.track)
-        if k not in seen:
-            seen.add(k)
+        if not any(is_duplicate(c.track, d.track) for d in deduped):
             deduped.append(c)
     pool.candidates = deduped
 

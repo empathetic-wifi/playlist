@@ -62,30 +62,41 @@ def variant_of(track: Track) -> str:
     return ""
 
 
-def dedup_key(track: Track) -> tuple:
-    variant = variant_of(track)
-    artist = track.artist_ids[0] if track.artist_ids else (track.artist_names[0].casefold() if track.artist_names else "")
-    if track.isrc and not variant:
-        return ("isrc", track.isrc)
-    return ("meta", artist, base_title(track.title), variant,
-            round(track.duration_ms / _DURATION_TOLERANCE_MS) if track.duration_ms else 0)
-
-
 _PREFERENCE = {"album": 0, "ep": 1, "single": 2, "compilation": 3}
 
 
+def _artist_key(track: Track) -> str:
+    return track.artist_ids[0] if track.artist_ids else (track.artist_names[0].casefold() if track.artist_names else "")
+
+
+def is_duplicate(a: Track, b: Track) -> bool:
+    """Same recording? True when the ISRC matches, or when primary
+    artist + base title + variant match and durations are within
+    tolerance (remasters and sped-up/slowed edits carry new ISRCs
+    and slightly different durations). Live and remix variants never
+    merge with a different variant; covers never merge because the
+    primary artist differs."""
+    if variant_of(a) != variant_of(b):
+        return False
+    if a.isrc and b.isrc and a.isrc == b.isrc:
+        return True
+    if _artist_key(a) != _artist_key(b) or base_title(a.title) != base_title(b.title):
+        return False
+    if not a.duration_ms or not b.duration_ms:
+        return True
+    return abs(a.duration_ms - b.duration_ms) <= _DURATION_TOLERANCE_MS
+
+
 def dedup_tracks(tracks: list[Track]) -> list[Track]:
-    """Keep one track per dedup key, preferring the album version.
+    """Keep one track per recording, preferring the album version.
     Input order is otherwise preserved."""
-    best: dict[tuple, Track] = {}
-    order: list[tuple] = []
+    kept: list[Track] = []
     for t in tracks:
-        key = dedup_key(t)
-        if key not in best:
-            best[key] = t
-            order.append(key)
+        for i, cur in enumerate(kept):
+            if is_duplicate(t, cur):
+                if _PREFERENCE.get(t.album_type, 9) < _PREFERENCE.get(cur.album_type, 9):
+                    kept[i] = t
+                break
         else:
-            cur = best[key]
-            if _PREFERENCE.get(t.album_type, 9) < _PREFERENCE.get(cur.album_type, 9):
-                best[key] = t
-    return [best[k] for k in order]
+            kept.append(t)
+    return kept

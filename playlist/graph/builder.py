@@ -183,14 +183,11 @@ class GraphBuilder:
                 candidates.append(Candidate(track=t, ties=list(ties)))
 
         # Dedup candidates by recording, preserving first occurrence.
-        seen_keys: dict[tuple, int] = {}
+        from .dedup import is_duplicate
         deduped: list[Candidate] = []
-        from .dedup import dedup_key
         for c in candidates:
-            k = dedup_key(c.track)
-            if k in seen_keys:
+            if any(is_duplicate(c.track, d.track) for d in deduped):
                 continue
-            seen_keys[k] = 1
             deduped.append(c)
         return Pool(seed_artist_id=seed_id, seed_artist_name=seed_name,
                     seed_discography=seed_tracks, candidates=deduped,
