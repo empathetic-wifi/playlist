@@ -1,0 +1,56 @@
+# playlist — fixed values for the universe builder.
+# Every tunable lives here, in the repo, never in a database.
+# Values marked TUNABLE are placeholder-but-sensible starting points;
+# changing them is a config diff, not a code change.
+
+playlist:
+  size: 100                      # scored tracks in the output (seed discography is appended after)
+  description_template: "{size} tracks from {artist}'s universe, followed by {artist}'s complete discography."
+
+scoring:
+  weight_related: 0.6            # TUNABLE: Jev "related" score weight
+  weight_new: 0.4                # TUNABLE: Jev "new" (taste-expansion) score weight
+  concurrency: 8                 # parallel Jev calls
+  max_retries: 2                 # per-track scoring retries before the track is skipped (partial failure is tolerated)
+
+popularity:
+  # Popularity is math, not judgment: Spotify 0-100 popularity for the
+  # track and its primary artist, plus the artist's follower count,
+  # combine into a novelty penalty in [0, max_penalty].
+  track_popularity_weight: 0.5   # TUNABLE
+  artist_popularity_weight: 0.3  # TUNABLE
+  followers_weight: 0.2          # TUNABLE
+  followers_log10_ref: 7.0       # TUNABLE: log10(followers) at which the follower term saturates (10M followers)
+  max_penalty: 0.7               # TUNABLE: a maximally popular track keeps at least 30% of its base score
+
+significance:
+  enabled: true                  # Jev significance override: an influential / genre-changing /
+                                 # era- or artist-defining track (not merely commercial) waives
+                                 # the popularity penalty entirely.
+  threshold: 0.7                 # TUNABLE: Jev probability at/above which the override applies
+
+selection:
+  per_artist_cap_pct: 0.10       # TUNABLE: no primary artist exceeds 10% of the scored tracks
+  per_type_floors:               # TUNABLE: minimum scored tracks whose tie to the seed includes
+                                 # this credit type, reserved before open filling (subject to pool supply)
+    writing: 5
+    production: 5
+    sample: 3
+    cover: 2
+
+sources:
+  musicbrainz:
+    rate_limit_per_sec: 1.0      # MusicBrainz etiquette: max 1 req/s
+    user_agent: "playlist/0.1.0 ( universe builder )"
+  deezer:
+    rate_limit_per_sec: 5.0
+  discogs:
+    rate_limit_per_min: 60       # authenticated Discogs limit
+  spotify:
+    page_size: 50
+  wikidata:
+    rate_limit_per_sec: 2.0
+
+cache:
+  ttl_hours: 168                 # candidate-pool cache TTL (7 days)
+  local_dir: "pool-cache"        # local cache dir; in Lambda this is the S3 bucket key prefix "pools/"
