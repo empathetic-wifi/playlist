@@ -50,8 +50,10 @@ Resources:
   RequestFunction:
     Type: AWS::Serverless::Function
     Properties:
-      CodeUri: lambda/request/
-      Handler: handler.handler
+      # CodeUri is the repo root (like the other functions): the
+      # handler imports playlist.runs to write the queued run record.
+      CodeUri: .
+      Handler: lambda.request.handler.handler
       Environment:
         Variables:
           QUEUE_URL: !Ref BuildQueue

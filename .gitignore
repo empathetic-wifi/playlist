@@ -10,4 +10,5 @@ pool-cache/
 dist/
 build/
 .sam/
+.aws-sam/
 aws-sam/
