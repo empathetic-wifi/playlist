@@ -107,7 +107,8 @@ One Python package, `playlist/`, with Lambda entry points under
 - `playlist/output/` — playlist ordering and creation.
 - `lambda/search/` — `GET /search` → artist picker candidates (see
   "Artist picker" below).
-- `lambda/request/` — `POST /universes` → SQS job (202 + job id).
+- `lambda/request/` — `POST /universes` (`{"artist_id": ...}`
+  primary, `{"artist": ...}` name fallback) → SQS job (202 + job id).
 - `lambda/graph_builder/` — SQS-driven pool build → S3 → invokes the scorer.
 - `lambda/scorer/` — pool → scores → selection → playlist (create or
   additive update via the registry); returns
@@ -136,8 +137,29 @@ artists are common and a name string cannot say which one is meant.
   descending (Spotify's relevance order breaks ties), so the artist
   the user almost certainly means floats to the top of the dropdown.
 - **The ID rule:** downstream build requests carry the picked
-  artist's Spotify **ID**, never a name string. Everything after the
-  picker keys off that ID.
+  artist's Spotify **ID**, never a name string. The flow is wired
+  end-to-end:
+  1. The picker takes the chosen candidate's `id` from the search
+     response above.
+  2. `POST /universes` with `{"artist_id": "<spotify artist id>"}`.
+     A bare `{"artist": "<name>"}` still works as a fallback (the
+     builder resolves it by exact-name search), and when both are
+     present **the ID wins**; with neither, the request is a 400.
+  3. The request Lambda enqueues the `artist_id` on SQS; the graph
+     builder fetches the seed artist directly by ID
+     (`get_artist`) — canonical name, popularity, followers and
+     genres come from that record, and the seed's discography is
+     enumerated by ID. No name search is involved on the ID path.
+  4. The pool cache (`pools/<artist id>.json`, or `<artist id>.json`
+     in the local cache dir) and the canonical-playlist registry
+     both key off the seed's Spotify ID, so same-name artists never
+     collide.
+  - One exception, by necessity: the name-based sources
+    (MusicBrainz, Discogs, Deezer) have no Spotify-ID key, so they
+    still search by name — but by the **canonical name fetched from
+    the ID's record**, not by anything the user typed.
+  - The CLI mirrors the contract: `build` / `run` take
+    `--artist-id <id>` (preferred) or a positional name fallback.
 
 The web page hosting the dropdown is **not in this repo** — the
 imsoniche.com frontend is a separate project. This repo provides
@@ -176,9 +198,10 @@ python -m venv .venv && .venv/bin/pip install -e '.[dev]'
 export SPOTIFY_CLIENT_ID=... SPOTIFY_CLIENT_SECRET=... SPOTIFY_REFRESH_TOKEN=...
 .venv/bin/python -m playlist search "olivia"
 
-# Live build of the pool only, then a full live run:
+# Live build of the pool only, then a full live run. The seed is a
+# Spotify artist ID (--artist-id, the picker path) or a name:
 export DISCOGS_TOKEN=... TYPESAFE_API_KEY=...
-.venv/bin/python -m playlist build "Artist Name"
+.venv/bin/python -m playlist build --artist-id <spotify artist id>
 .venv/bin/python -m playlist run "Artist Name"   # creates the playlist
 
 # Tests (pure logic, fixture data, no live vendor calls):
