@@ -302,13 +302,19 @@ def sqs_event(msg):
 def test_graph_builder_handler_threads_artist_id(gb_handler):
     out = gb_handler.handler(sqs_event({"job_id": "j1", "artist_id": "abc123"}), None)
     assert gb_handler.test_calls["build"] == (None, "abc123")
-    put, = gb_handler.test_boto.s3_puts
-    assert put["Key"] == "pools/abc123.json"  # cache keyed by ID, not name
+    puts = {p["Key"]: p for p in gb_handler.test_boto.s3_puts}
+    put = puts["pools/abc123.json"]  # cache keyed by ID, not name
+    # a name-only job carries no run_key, so the builder also starts
+    # the run record (status building) keyed by the resolved ID
+    run_puts = [k for k in puts if k.startswith("runs/abc123/")]
+    assert len(run_puts) == 1
+    assert json.loads(puts[run_puts[0]]["Body"])["status"] == "building"
     inv, = gb_handler.test_boto.lambda_invokes
     payload = json.loads(inv["Payload"])
     assert payload["artist_id"] == "abc123"
     assert payload["pool_key"] == "pools/abc123.json"
     assert payload["artist"] == "Canonical Name"
+    assert payload["run_key"] == run_puts[0]  # scorer updates the same run record
     assert out["built"][0]["pool_key"] == "pools/abc123.json"
 
 

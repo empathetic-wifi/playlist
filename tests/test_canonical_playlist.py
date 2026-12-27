@@ -34,10 +34,7 @@ class StatefulSpotify:
         self.created = []
         self._n = 0
 
-    def current_user_id(self):
-        return "operator1"
-
-    def create_playlist(self, user_id, name, description, public, collaborative):
+    def create_playlist(self, name, description, public, collaborative):
         self._n += 1
         pid = f"pl{self._n}"
         self.playlists[pid] = []
