@@ -8,7 +8,12 @@ three inputs, so each field is resolved independently:
 
   track popularity : Spotify track.popularity when present/non-null,
                      else Deezer track rank via ISRC lookup,
-                     else missing.
+                     else missing. (Since the quota fix, Spotify
+                     tracks hydrate from album listings and carry
+                     neither popularity nor ISRC, so in practice
+                     this resolves to missing for Spotify-sourced
+                     candidates; the ISRC join remains for any track
+                     that arrives with one.)
   artist popularity: Spotify artist.popularity when present,
                      else a Deezer artist popularity/rank field when
                      the Deezer artist record carries one,

@@ -6,7 +6,9 @@ carries artist_id (primary, from the picker) and/or artist (name
 fallback); when both are present the ID wins in the builder.
 Secrets are read from Secrets Manager by name (env vars hold secret
 NAMES, never values). A failed job marks its run record "failed"
-before the error propagates (see _mark_failed)."""
+before the error propagates (see _mark_failed) — except a Spotify
+QUOTA_EXCEEDED failure, which is marked failed and then consumed
+without propagating, so SQS does not retry into a hot quota."""
 import json
 import os
 
@@ -41,15 +43,19 @@ def _mark_failed(msg: dict, error: Exception) -> None:
     blown up. SQS still retries the message, and a successful retry
     overwrites this via building -> scoring -> done; until one
     succeeds the record reads failed, which is the honest state.
-    Only jobs carrying a run_key have a record to mark (the request
-    Lambda created it). Never masks the original error."""
+    The summary is quota-aware (failure_summary): a QUOTA_EXCEEDED
+    record names the quota and its Retry-After window. Only jobs
+    carrying a run_key have a record to mark (the request Lambda
+    created it). Never masks the original error."""
     run_key = msg.get("run_key")
     if not run_key:
         return
     try:
         from playlist.runs import S3RunStore
+        from playlist.sources.http import failure_summary
         store = S3RunStore(os.environ["POOL_BUCKET"], s3_client=_s3)
-        store.update_run(run_key, status="failed", error=str(error)[:500])
+        store.update_run(run_key, status="failed",
+                         error=failure_summary(error))
     except Exception:
         pass
 
@@ -115,6 +121,7 @@ def _build_one(msg: dict) -> dict:
 
 
 def handler(event, context):
+    from playlist.sources.http import is_quota_exceeded
     results = []
     for record in event.get("Records", []):
         msg = json.loads(record["body"])
@@ -122,5 +129,13 @@ def handler(event, context):
             results.append(_build_one(msg))
         except Exception as e:
             _mark_failed(msg, e)
+            if is_quota_exceeded(e):
+                # Spotify quota exhaustion: the official handling
+                # is to STOP calling, not retry — an SQS redelivery
+                # would just re-arm the exhaustion. The run record
+                # already reads "failed" with the quota summary and
+                # Retry-After window, so consume the message; the
+                # build is re-requested manually after the window.
+                continue
             raise
     return {"built": results}
