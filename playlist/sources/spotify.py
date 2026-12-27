@@ -1,7 +1,10 @@
-"""Spotify client (operator's auth). Local runs use the refresh-token
-flow with SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET /
-SPOTIFY_REFRESH_TOKEN from the environment. Used for artist search,
-discography enumeration, popularity, and playlist creation."""
+"""Spotify client (operator's auth). The refresh-token flow takes the
+client ID from config (a public value), and the client secret +
+refresh token as plain values — the Lambda handlers fetch those from
+their individual Secrets Manager entries; local runs read
+SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET / SPOTIFY_REFRESH_TOKEN
+from the environment. Used for artist search, discography
+enumeration, popularity, and playlist creation."""
 from __future__ import annotations
 
 import base64
@@ -21,6 +24,24 @@ class SpotifyClient:
         self.page_size = page_size
 
     @classmethod
+    def from_credentials(cls, client_id: str, client_secret: str,
+                         refresh_token: str, page_size: int = 50) -> "SpotifyClient":
+        """Exchange a refresh token for an access token. The Lambda
+        handlers call this with the client ID from config and the
+        secret/token fetched from Secrets Manager."""
+        basic = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
+        import urllib.request
+        data = urllib.parse.urlencode(
+            {"grant_type": "refresh_token", "refresh_token": refresh_token}).encode()
+        req = urllib.request.Request(ACCOUNTS, data=data, method="POST", headers={
+            "Authorization": f"Basic {basic}",
+            "Content-Type": "application/x-www-form-urlencoded"})
+        import json as _json
+        with urllib.request.urlopen(req, timeout=30) as res:
+            token = _json.loads(res.read().decode())["access_token"]
+        return cls(token, page_size=page_size)
+
+    @classmethod
     def from_env(cls, page_size: int = 50) -> "SpotifyClient":
         cid = os.environ.get("SPOTIFY_CLIENT_ID")
         secret = os.environ.get("SPOTIFY_CLIENT_SECRET")
@@ -30,17 +51,7 @@ class SpotifyClient:
         if missing:
             raise SystemExit("Missing required environment variable(s): " + ", ".join(missing)
                              + ". Local runs read credentials from the environment only; see README.")
-        basic = base64.b64encode(f"{cid}:{secret}".encode()).decode()
-        import urllib.request
-        data = urllib.parse.urlencode(
-            {"grant_type": "refresh_token", "refresh_token": refresh}).encode()
-        req = urllib.request.Request(ACCOUNTS, data=data, method="POST", headers={
-            "Authorization": f"Basic {basic}",
-            "Content-Type": "application/x-www-form-urlencoded"})
-        import json as _json
-        with urllib.request.urlopen(req, timeout=30) as res:
-            token = _json.loads(res.read().decode())["access_token"]
-        return cls(token, page_size=page_size)
+        return cls.from_credentials(cid, secret, refresh, page_size=page_size)
 
     def _get(self, path: str, params: dict | None = None) -> Any:
         return get_json(API + path, params=params,

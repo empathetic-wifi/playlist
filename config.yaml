@@ -3,6 +3,13 @@
 # Values marked TUNABLE are placeholder-but-sensible starting points;
 # changing them is a config diff, not a code change.
 
+spotify:
+  # The imsoniche app's client ID. This is a PUBLIC value, not a
+  # secret: it appears in every OAuth authorize URL. Only the client
+  # secret and the operator refresh token live in Secrets Manager
+  # (playlist/spotify-client-secret, playlist/spotify-refresh-token).
+  client_id: "8c86a2598d894f1b8387413d6f22dfb4"
+
 playlist:
   size: 100                      # scored tracks in the output (seed discography is appended after)
   # Brand: imsoniche (imsoniche.com). Artist name is lowercased in code.
