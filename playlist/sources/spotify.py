@@ -1,0 +1,173 @@
+"""Spotify client (operator's auth). Local runs use the refresh-token
+flow with SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET /
+SPOTIFY_REFRESH_TOKEN from the environment. Used for artist search,
+discography enumeration, popularity, and playlist creation."""
+from __future__ import annotations
+
+import base64
+import os
+import urllib.parse
+from typing import Any, Iterator
+
+from .http import get_json, post_json, SourceError
+
+API = "https://api.spotify.com/v1"
+ACCOUNTS = "https://accounts.spotify.com/api/token"
+
+
+class SpotifyClient:
+    def __init__(self, access_token: str, page_size: int = 50):
+        self._token = access_token
+        self.page_size = page_size
+
+    @classmethod
+    def from_env(cls, page_size: int = 50) -> "SpotifyClient":
+        cid = os.environ.get("SPOTIFY_CLIENT_ID")
+        secret = os.environ.get("SPOTIFY_CLIENT_SECRET")
+        refresh = os.environ.get("SPOTIFY_REFRESH_TOKEN")
+        missing = [n for n, v in [("SPOTIFY_CLIENT_ID", cid), ("SPOTIFY_CLIENT_SECRET", secret),
+                                  ("SPOTIFY_REFRESH_TOKEN", refresh)] if not v]
+        if missing:
+            raise SystemExit("Missing required environment variable(s): " + ", ".join(missing)
+                             + ". Local runs read credentials from the environment only; see README.")
+        basic = base64.b64encode(f"{cid}:{secret}".encode()).decode()
+        import urllib.request
+        data = urllib.parse.urlencode(
+            {"grant_type": "refresh_token", "refresh_token": refresh}).encode()
+        req = urllib.request.Request(ACCOUNTS, data=data, method="POST", headers={
+            "Authorization": f"Basic {basic}",
+            "Content-Type": "application/x-www-form-urlencoded"})
+        import json as _json
+        with urllib.request.urlopen(req, timeout=30) as res:
+            token = _json.loads(res.read().decode())["access_token"]
+        return cls(token, page_size=page_size)
+
+    def _get(self, path: str, params: dict | None = None) -> Any:
+        return get_json(API + path, params=params,
+                        headers={"Authorization": f"Bearer {self._token}"})
+
+    def _paged(self, path: str, params: dict | None = None) -> Iterator[dict]:
+        url_params = {"limit": self.page_size, "offset": 0, **(params or {})}
+        while True:
+            page = self._get(path, url_params)
+            items = page.get("items", [])
+            yield from items
+            if not page.get("next") or not items:
+                return
+            url_params["offset"] += len(items)
+
+    # -- catalogue -------------------------------------------------
+    def search_artist(self, name: str) -> dict | None:
+        res = self._get("/search", {"q": name, "type": "artist", "limit": 10})
+        items = (res.get("artists") or {}).get("items", [])
+        for it in items:  # exact-name match first; search returns wrong artists for common names
+            if it.get("name", "").casefold() == name.casefold():
+                return it
+        return items[0] if items else None
+
+    def search_artists(self, query: str, limit: int = 10) -> list[dict]:
+        """All matching artists for the picker, as candidate dicts
+        (see artist_candidate), ordered by popularity descending —
+        Spotify's relevance order breaks popularity ties (stable
+        sort). Unlike search_artist (internal, exact-name), this
+        keeps every match: the picker exists so the user can choose
+        between same-name artists, and the build keys off the picked
+        artist's id, never the name string."""
+        limit = max(1, min(int(limit), 50))  # Spotify search limit ceiling
+        res = self._get("/search", {"q": query, "type": "artist", "limit": limit})
+        items = (res.get("artists") or {}).get("items", [])
+        out = [artist_candidate(it) for it in items]
+        out.sort(key=lambda a: a["popularity"], reverse=True)
+        return out[:limit]
+
+    def get_artist(self, artist_id: str) -> dict:
+        """Fetch one artist directly by Spotify ID — the seed
+        resolution path for picker-picked artists, where the ID is
+        known and no name search is involved."""
+        return self._get(f"/artists/{artist_id}")
+
+    def artist(self, artist_id: str) -> dict:
+        return self.get_artist(artist_id)
+
+    def artist_albums(self, artist_id: str) -> list[dict]:
+        return list(self._paged(f"/artists/{artist_id}/albums",
+                                {"include_groups": "album,single,compilation,appears_on"}))
+
+    def album_tracks(self, album_id: str) -> list[dict]:
+        return list(self._paged(f"/albums/{album_id}/tracks"))
+
+    def tracks(self, track_ids: list[str]) -> list[dict]:
+        out = []
+        for i in range(0, len(track_ids), 50):
+            res = self._get("/tracks", {"ids": ",".join(track_ids[i:i + 50])})
+            out.extend(t for t in res.get("tracks", []) if t)
+        return out
+
+    # -- playlists ---------------------------------------------------
+    def current_user_id(self) -> str:
+        return self._get("/me")["id"]
+
+    def create_playlist(self, user_id: str, name: str, description: str,
+                        public: bool = True, collaborative: bool = False) -> dict:
+        return post_json(f"{API}/users/{user_id}/playlists",
+                         {"name": name, "description": description,
+                          "public": public, "collaborative": collaborative},
+                         headers={"Authorization": f"Bearer {self._token}"})
+
+    def playlist_items(self, playlist_id: str) -> list[str]:
+        """Track ids currently in the playlist, in playlist order.
+        Raises SourceError with 'HTTP 404' in the message when the
+        playlist no longer exists."""
+        ids = []
+        for item in self._paged(f"/playlists/{playlist_id}/items"):
+            track = item.get("track") or item.get("item") or {}
+            if track.get("id"):
+                ids.append(track["id"])
+        return ids
+
+    def add_playlist_items(self, playlist_id: str, uris: list[str]) -> None:
+        for i in range(0, len(uris), 100):
+            post_json(f"{API}/playlists/{playlist_id}/items",
+                      {"uris": uris[i:i + 100]},
+                      headers={"Authorization": f"Bearer {self._token}"})
+
+
+def artist_candidate(a: dict) -> dict:
+    """Normalise a Spotify artist object into the picker candidate
+    shape: {id, name, image_url, followers, popularity, genres}.
+    image_url is the image closest to 300px wide (dropdown-sized),
+    or None when the artist has no image."""
+    images = [im for im in (a.get("images") or []) if im.get("url")]
+    image_url = None
+    if images:
+        image_url = min(images, key=lambda im: abs((im.get("width") or 0) - 300))["url"]
+    return {
+        "id": a.get("id", ""),
+        "name": a.get("name", ""),
+        "image_url": image_url,
+        "followers": int((a.get("followers") or {}).get("total", 0) or 0),
+        "popularity": int(a.get("popularity", 0) or 0),
+        "genres": list(a.get("genres") or []),
+    }
+
+
+def track_from_spotify(t: dict, album: dict | None = None) -> dict:
+    """Normalise a Spotify track object (optionally with its album
+    object) into the playlist Track dict shape."""
+    alb = album or t.get("album") or {}
+    return {
+        "id": t.get("id", ""),
+        "title": t.get("name", ""),
+        "artist_ids": [a.get("id", "") for a in t.get("artists", [])],
+        "artist_names": [a.get("name", "") for a in t.get("artists", [])],
+        "album_id": alb.get("id", ""),
+        "album_name": alb.get("name", ""),
+        "album_type": alb.get("album_type", ""),
+        "release_date": alb.get("release_date", ""),
+        "track_number": t.get("track_number", 0),
+        "duration_ms": t.get("duration_ms", 0),
+        "isrc": (t.get("external_ids") or {}).get("isrc", ""),
+        "popularity": t.get("popularity", 0),
+        "explicit": bool(t.get("explicit", False)),
+        "is_playable": bool(t.get("is_playable", True)),
+    }

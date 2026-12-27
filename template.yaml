@@ -1,0 +1,150 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  playlist — public artist-universe playlist generator.
+  SAM is the v1 infra choice so the repo stays single-language
+  (Python) with one template; see README.
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 900
+    MemorySize: 1024
+    Environment:
+      Variables:
+        PLAYLIST_CONFIG: /var/task/config.yaml
+
+Resources:
+  PoolBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  BuildQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 960          # > graph builder timeout
+      MessageRetentionPeriod: 345600  # 4 days
+
+  # Secrets are created out of band; only their NAMES/ARNs are
+  # referenced here. No secret values appear in this template.
+  SpotifySecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: playlist/spotify
+      Description: "Operator Spotify credentials: {client_id, client_secret, refresh_token}"
+  DiscogsSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: playlist/discogs
+      Description: "Discogs credentials: {token}"
+  TypeSafeSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: playlist/typesafe
+      Description: "TypeSafe (Jev) credentials: {api_key}"
+
+  RequestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambda/request/
+      Handler: handler.handler
+      Environment:
+        Variables:
+          QUEUE_URL: !Ref BuildQueue
+      Policies:
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt BuildQueue.QueueName
+      Events:
+        CreateUniverse:
+          Type: Api
+          Properties:
+            Path: /universes
+            Method: post
+
+  SearchFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: lambda.search.handler.handler
+      Timeout: 60
+      MemorySize: 512
+      Environment:
+        Variables:
+          SPOTIFY_SECRET_NAME: playlist/spotify
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource:
+                - !Ref SpotifySecret
+      Events:
+        SearchArtists:
+          Type: Api
+          Properties:
+            Path: /search
+            Method: get
+
+  GraphBuilderFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: lambda.graph_builder.handler.handler
+      Environment:
+        Variables:
+          POOL_BUCKET: !Ref PoolBucket
+          SCORER_FUNCTION_NAME: !Ref ScorerFunction
+          SPOTIFY_SECRET_NAME: playlist/spotify
+          DISCOGS_SECRET_NAME: playlist/discogs
+      Policies:
+        - S3CrudPolicy:
+            BucketName: !Ref PoolBucket
+        - LambdaInvokePolicy:
+            FunctionName: !Ref ScorerFunction
+        - Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource:
+                - !Ref SpotifySecret
+                - !Ref DiscogsSecret
+      Events:
+        BuildJob:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt BuildQueue.Arn
+            BatchSize: 1
+
+  ScorerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: lambda.scorer.handler.handler
+      Environment:
+        Variables:
+          POOL_BUCKET: !Ref PoolBucket
+          SPOTIFY_SECRET_NAME: playlist/spotify
+          TYPESAFE_SECRET_NAME: playlist/typesafe
+      Policies:
+        - S3CrudPolicy:               # read pools; write the playlist registry
+            BucketName: !Ref PoolBucket
+        - Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource:
+                - !Ref SpotifySecret
+                - !Ref TypeSafeSecret
+
+Outputs:
+  ApiUrl:
+    Description: "POST /universes endpoint"
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/universes"
+  SearchUrl:
+    Description: "GET /search artist picker endpoint"
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/search"
+  PoolBucketName:
+    Value: !Ref PoolBucket
+  BuildQueueUrl:
+    Value: !Ref BuildQueue

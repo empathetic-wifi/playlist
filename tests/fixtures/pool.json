@@ -1,0 +1,24 @@
+{
+  "seed_artist_id": "seed1",
+  "seed_artist_name": "Seed Artist",
+  "seed_discography": [
+    {"id": "s1", "title": "Seed Song One", "artist_ids": ["seed1"], "artist_names": ["Seed Artist"], "album_name": "First Album", "album_type": "album", "release_date": "2020-01-01", "track_number": 1, "duration_ms": 200000, "isrc": "SEED001"},
+    {"id": "s2", "title": "Seed Song Two", "artist_ids": ["seed1"], "artist_names": ["Seed Artist"], "album_name": "First Album", "album_type": "album", "release_date": "2020-01-01", "track_number": 2, "duration_ms": 210000, "isrc": "SEED002"}
+  ],
+  "candidates": [
+    {"track": {"id": "c1", "title": "Deep Cut", "artist_ids": ["a1"], "artist_names": ["Linked One"], "album_name": "Obscure", "album_type": "album", "release_date": "2019-05-01", "track_number": 1, "duration_ms": 180000, "isrc": "C001", "popularity": 10},
+     "ties": [{"person_id": "artist:a1", "person_name": "Linked One", "roles": ["Producer"], "link_types": ["production"], "via": "producer on seed track 'Seed Song One'"}],
+     "fixture_scores": {"related": 0.9, "new": 0.9, "is_significant": 0.2}},
+    {"track": {"id": "c2", "title": "Big Hit", "artist_ids": ["a2"], "artist_names": ["Famous Two"], "album_name": "Hits", "album_type": "album", "release_date": "2021-03-01", "track_number": 1, "duration_ms": 190000, "isrc": "C002", "popularity": 95},
+     "ties": [{"person_id": "artist:a2", "person_name": "Famous Two", "roles": ["Featuring"], "link_types": ["featured"], "via": "featured on seed track 'Seed Song Two'"}],
+     "fixture_scores": {"related": 0.8, "new": 0.3, "is_significant": 0.1}},
+    {"track": {"id": "c3", "title": "Landmark", "artist_ids": ["a2"], "artist_names": ["Famous Two"], "album_name": "Hits", "album_type": "album", "release_date": "2021-03-01", "track_number": 2, "duration_ms": 195000, "isrc": "C003", "popularity": 97},
+     "ties": [{"person_id": "artist:a2", "person_name": "Famous Two", "roles": ["Composer"], "link_types": ["writing"], "via": "co-writer on seed track 'Seed Song One'"}],
+     "fixture_scores": {"related": 0.85, "new": 0.4, "is_significant": 0.95}},
+    {"track": {"id": "c1dup", "title": "Deep Cut", "artist_ids": ["a1"], "artist_names": ["Linked One"], "album_name": "Deep Cut - Single", "album_type": "single", "release_date": "2019-04-01", "track_number": 1, "duration_ms": 180500, "isrc": "C001", "popularity": 12},
+     "ties": [{"person_id": "artist:a1", "person_name": "Linked One", "roles": ["Producer"], "link_types": ["production"], "via": "producer on seed track 'Seed Song One'"}],
+     "fixture_scores": {"related": 0.9, "new": 0.9, "is_significant": 0.2}}
+  ],
+  "artist_stats": {"a1": {"popularity": 20, "followers": 5000}, "a2": {"popularity": 98, "followers": 50000000}},
+  "warnings": []
+}
