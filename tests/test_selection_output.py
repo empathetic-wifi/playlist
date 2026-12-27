@@ -84,10 +84,13 @@ def test_create_playlist_public_noncollaborative_and_return_shape():
     out = create_playlist(fake, pool, [scored("9", "z", 0.9)], CFG)
     assert out == {"playlist_id": "pl123",
                    "playlist_url": "https://open.spotify.com/playlist/pl123",
-                   "track_count": 3}
+                   "track_count": 3,
+                   "added_count": 3}
     assert fake.created["public"] is True
     assert fake.created["collaborative"] is False
-    assert fake.created["name"] == "Seed universe"
+    assert fake.created["name"] == "seed is so niche 🪐"
+    assert fake.created["description"] == \
+        "the first 1 are the universe; the rest is the full discography."
     assert len(fake.created["description"]) <= 300
 
 
@@ -102,3 +105,4 @@ def test_unplayable_tracks_skipped_explicit_kept():
     assert "spotify:track:dead" not in fake.added
     assert "spotify:track:exp" in fake.added
     assert out["track_count"] == 3  # exp + 2 discography
+    assert out["added_count"] == 3
