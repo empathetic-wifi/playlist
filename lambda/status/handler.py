@@ -8,8 +8,9 @@ once the run is done. 404 when the artist has neither a run record
 nor a registry entry. Read-only; the store factory is kept behind
 one function so tests can substitute a local store.
 """
-import json
 import os
+
+from playlist.responses import respond
 
 
 def _make_store():
@@ -17,19 +18,13 @@ def _make_store():
     return S3RunStore(os.environ["POOL_BUCKET"])
 
 
-def _respond(status: int, payload: dict) -> dict:
-    return {"statusCode": status,
-            "headers": {"Content-Type": "application/json"},
-            "body": json.dumps(payload)}
-
-
 def handler(event, context=None):
     params = (event or {}).get("pathParameters") or {}
     artist_id = (params.get("artist_id") or "").strip()
     if not artist_id:
-        return _respond(400, {"error": "missing 'artist_id' path parameter"})
+        return respond(400, {"error": "missing 'artist_id' path parameter"})
     from playlist.runs import status_payload
     payload = status_payload(_make_store(), artist_id)
     if payload is None:
-        return _respond(404, {"error": f"no universe found for artist {artist_id}"})
-    return _respond(200, payload)
+        return respond(404, {"error": f"no universe found for artist {artist_id}"})
+    return respond(200, payload)

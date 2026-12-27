@@ -13,6 +13,8 @@ import json
 import os
 import uuid
 
+from playlist.responses import respond
+
 _sqs = None
 
 
@@ -50,12 +52,11 @@ def handler(event, context=None):
     try:
         body = json.loads(event.get("body") or "{}")
     except json.JSONDecodeError:
-        return {"statusCode": 400, "body": json.dumps({"error": "invalid JSON body"})}
+        return respond(400, {"error": "invalid JSON body"})
     artist_id = (body.get("artist_id") or "").strip()
     artist = (body.get("artist") or "").strip()
     if not artist_id and not artist:
-        return {"statusCode": 400,
-                "body": json.dumps({"error": "missing 'artist_id' (preferred) or 'artist'"})}
+        return respond(400, {"error": "missing 'artist_id' (preferred) or 'artist'"})
     job_id = uuid.uuid4().hex
     msg = {"job_id": job_id}
     if artist_id:
@@ -67,4 +68,4 @@ def handler(event, context=None):
         msg["run_key"] = run_key
     _get_sqs().send_message(QueueUrl=os.environ["QUEUE_URL"],
                             MessageBody=json.dumps(msg))
-    return {"statusCode": 202, "body": json.dumps({"job_id": job_id, **msg})}
+    return respond(202, {"job_id": job_id, **msg})
