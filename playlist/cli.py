@@ -84,7 +84,9 @@ def cmd_run(args) -> int:
     from .scoring.scorer import Scorer
     from .selection.select import select_top
     from .output.playlist import create_playlist
-    scored, failed = Scorer(JevClient.from_env(), cfg).score_pool(pool)
+    scored, failed = Scorer(
+        JevClient.from_env(model=cfg["jev"]["model"], timeout_s=cfg["jev"]["timeout_s"]),
+        cfg).score_pool(pool)
     print(f"scored: {len(scored)}  failed: {failed}")
     selected = select_top(scored, cfg)
     from .graph.cache import LocalPlaylistRegistry

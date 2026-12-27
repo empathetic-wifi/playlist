@@ -39,7 +39,8 @@ def _run(artist: str, pool_key: str, artist_id: str | None = None,
         client_secret=_load_secret("SPOTIFY_CLIENT_SECRET_NAME"),
         refresh_token=_load_secret("SPOTIFY_REFRESH_TOKEN_NAME"),
         page_size=int(cfg["sources"]["spotify"]["page_size"]))
-    jev = JevClient(api_key=_load_secret("TYPESAFE_API_KEY_NAME"))
+    jev = JevClient(api_key=_load_secret("TYPESAFE_API_KEY_NAME"),
+                    model=cfg["jev"]["model"], timeout_s=cfg["jev"]["timeout_s"])
     store = S3RunStore(os.environ["POOL_BUCKET"], s3_client=_s3)
     try:
         return run_scoring_job(store, spotify, jev, cfg, pool,
