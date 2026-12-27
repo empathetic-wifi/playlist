@@ -44,7 +44,13 @@ def get_json(url: str, params: dict[str, Any] | None = None,
         with urllib.request.urlopen(req, timeout=timeout) as res:
             return json.loads(res.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        raise SourceError(f"GET {url} -> HTTP {e.code}") from e
+        # Include a bounded snippet of the provider's error body so a
+        # failure is diagnosable from logs alone (the status code by
+        # itself hid Spotify's "invalid limit" message for the
+        # Personal-tier albums cap). Response body only — headers,
+        # which carry the Authorization token, are never read here.
+        body = e.read().decode("utf-8", "replace")[:300]
+        raise SourceError(f"GET {url} -> HTTP {e.code}: {body}") from e
     except urllib.error.URLError as e:
         raise SourceError(f"GET {url} -> {e}") from e
 

@@ -17,6 +17,17 @@ from .http import get_json, post_json, SourceError
 API = "https://api.spotify.com/v1"
 ACCOUNTS = "https://accounts.spotify.com/api/token"
 
+# Personal-tier cap on GET /artists/{id}/albums: Spotify's
+# Personal-tier OpenAPI schema gives this endpoint its own limit
+# (default 5, maximum 10) instead of the shared QueryLimit maximum
+# of 50 that most other endpoints use, and an over-cap limit is a
+# hard HTTP 400, not a silent clamp (verified live, Dec 27 2026:
+# limit=50 -> HTTP 400 on Olivia Dean's discography). A value fixed
+# by the vendor, so it lives here as a code constant per the repo's
+# config-placement rule — not in config.yaml, whose page_size stays
+# 50 for the endpoints that allow it.
+ARTIST_ALBUMS_PAGE_SIZE_MAX = 10
+
 
 class SpotifyClient:
     def __init__(self, access_token: str, page_size: int = 50):
@@ -73,8 +84,9 @@ class SpotifyClient:
         return get_json(API + path, params=params,
                         headers={"Authorization": f"Bearer {self._token}"})
 
-    def _paged(self, path: str, params: dict | None = None) -> Iterator[dict]:
-        url_params = {"limit": self.page_size, "offset": 0, **(params or {})}
+    def _paged(self, path: str, params: dict | None = None,
+               page_size: int | None = None) -> Iterator[dict]:
+        url_params = {"limit": page_size or self.page_size, "offset": 0, **(params or {})}
         while True:
             page = self._get(path, url_params)
             items = page.get("items", [])
@@ -117,8 +129,11 @@ class SpotifyClient:
         return self.get_artist(artist_id)
 
     def artist_albums(self, artist_id: str) -> list[dict]:
+        # Capped at ARTIST_ALBUMS_PAGE_SIZE_MAX (Personal tier);
+        # _paged still walks `next` until the discography is done.
         return list(self._paged(f"/artists/{artist_id}/albums",
-                                {"include_groups": "album,single,compilation,appears_on"}))
+                                {"include_groups": "album,single,compilation,appears_on"},
+                                page_size=min(self.page_size, ARTIST_ALBUMS_PAGE_SIZE_MAX)))
 
     def album_tracks(self, album_id: str) -> list[dict]:
         return list(self._paged(f"/albums/{album_id}/tracks"))
