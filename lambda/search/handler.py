@@ -17,23 +17,27 @@ import os
 
 
 def _make_spotify():
-    """Operator-auth Spotify client, credentials from Secrets
-    Manager. Kept behind one function so tests can substitute a
-    fake client (and so boto3 is only imported inside Lambda)."""
+    """Operator-auth Spotify client: client secret + refresh token
+    are plain-string Secrets Manager values (env vars hold the
+    secret NAMES); the client ID is a public value from config.
+    Kept behind one function so tests can substitute a fake client
+    (and so boto3 is only imported inside Lambda)."""
     import boto3
 
     secrets = boto3.client("secretsmanager")
-    secret = json.loads(secrets.get_secret_value(
-        SecretId=os.environ["SPOTIFY_SECRET_NAME"])["SecretString"])
-    os.environ.setdefault("SPOTIFY_CLIENT_ID", secret.get("client_id", ""))
-    os.environ.setdefault("SPOTIFY_CLIENT_SECRET", secret.get("client_secret", ""))
-    os.environ.setdefault("SPOTIFY_REFRESH_TOKEN", secret.get("refresh_token", ""))
+
+    def _load_secret(name_env: str) -> str:
+        return secrets.get_secret_value(SecretId=os.environ[name_env])["SecretString"]
 
     from playlist.config import load_config
     from playlist.sources.spotify import SpotifyClient
 
     cfg = load_config()
-    return SpotifyClient.from_env(page_size=int(cfg["sources"]["spotify"]["page_size"]))
+    return SpotifyClient.from_credentials(
+        client_id=cfg["spotify"]["client_id"],
+        client_secret=_load_secret("SPOTIFY_CLIENT_SECRET_NAME"),
+        refresh_token=_load_secret("SPOTIFY_REFRESH_TOKEN_NAME"),
+        page_size=int(cfg["sources"]["spotify"]["page_size"]))
 
 
 def _search_limits() -> tuple[int, int]:
