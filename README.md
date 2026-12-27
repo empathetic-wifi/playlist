@@ -147,9 +147,12 @@ One Python package, `playlist/`, with Lambda entry points under
 
 Infrastructure is `template.yaml` (AWS SAM) — the v1 choice so the
 repo stays single-language with one template. Secrets are referenced
-by name only (`playlist/spotify`, `playlist/discogs`,
-`playlist/typesafe` in Secrets Manager); no secret values exist in
-this repo or template.
+by name only and hold one plain-string credential each
+(`playlist/spotify-client-secret`, `playlist/spotify-refresh-token`,
+`playlist/discogs-token`, `playlist/typesafe-api-key` in Secrets
+Manager), so each rotates independently; no secret values exist in
+this repo or template. The Spotify client ID is not a secret — it
+lives in `config.yaml`.
 
 ## Artist picker
 
