@@ -10,6 +10,17 @@ spotify:
   # (playlist/spotify-client-secret, playlist/spotify-refresh-token).
   client_id: "8c86a2598d894f1b8387413d6f22dfb4"
 
+api:
+  # The single origin allowed to call the API from a browser: the
+  # hosted frontend. The frontend's calls (search, build, status
+  # polling) are cross-origin, so API Gateway must answer with this
+  # exact Access-Control-Allow-Origin — never "*". SAM templates
+  # cannot read this YAML, so template.yaml carries a CorsAllowOrigin
+  # parameter that MIRRORS this value; keep the two in step (the
+  # deploy passes the parameter explicitly). tests/test_cors.py
+  # fails if they drift apart.
+  cors_allow_origin: "https://playlist.empatheticwifi.com"
+
 playlist:
   size: 100                      # scored tracks in the output (seed discography is appended after)
   # Brand: imsoniche (imsoniche.com). Artist name is lowercased in code.
