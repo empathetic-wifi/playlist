@@ -331,7 +331,8 @@ def test_ranked_tracks_shape():
         scored_like.append(ScoredTrack(candidate=cand, final_score=1.0 - i * 0.1))
     out = ranked_tracks(scored_like)
     assert out[0] == {"rank": 1, "id": "c0", "title": "T0", "artist": "A1",
-                      "image_url": "https://img/0"}
+                      "image_url": "https://img/0",
+                      "spotify_url": "", "album_url": ""}
     assert out[1]["rank"] == 2
 
 

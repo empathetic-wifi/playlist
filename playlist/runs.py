@@ -207,7 +207,8 @@ class RegistryAdapter:
 def ranked_tracks(selected: list[ScoredTrack]) -> list[dict]:
     """The build result's ranked track list for the frontend's
     bubbles: rank (1-based, score order), title, primary artist,
-    cover art."""
+    cover art, and the Spotify link-backs (track + album) the
+    attribution policy requires next to the displayed metadata."""
     out = []
     for i, s in enumerate(selected, 1):
         t = s.candidate.track
@@ -217,6 +218,8 @@ def ranked_tracks(selected: list[ScoredTrack]) -> list[dict]:
             "title": t.title,
             "artist": t.artist_names[0] if t.artist_names else "",
             "image_url": t.image_url,
+            "spotify_url": t.spotify_url,
+            "album_url": t.album_url,
         })
     return out
 

@@ -31,6 +31,8 @@ class Track:
                                            # (Personal-tier apps get no popularity field). The
                                            # popularity provider may fill it from Deezer later.
     image_url: str = ""                    # album cover art URL (closest to 300px), for the frontend
+    spotify_url: str = ""                  # track's page on Spotify (attribution link-back)
+    album_url: str = ""                    # album's page on Spotify (attribution link-back)
     explicit: bool = False
     is_playable: bool = True
     version_markers: list[str] = field(default_factory=list)  # live | remix | remaster | sped_up | clean ...
