@@ -180,11 +180,26 @@ class SpotifyClient:
                       headers={"Authorization": f"Bearer {self._token}"})
 
 
+def _external_url(obj: dict, kind: str, obj_id: str) -> str:
+    """The Spotify web URL for an object: the API's own
+    external_urls.spotify when the object carries it, else the
+    canonical open.spotify.com URL built from the id. Simplified
+    objects (e.g. album-track listings) may carry no external_urls
+    at all — the fallback keeps the link-back working for them.
+    Empty string only when there is no id to build from."""
+    url = (obj.get("external_urls") or {}).get("spotify")
+    if url:
+        return url
+    return f"https://open.spotify.com/{kind}/{obj_id}" if obj_id else ""
+
+
 def artist_candidate(a: dict) -> dict:
     """Normalise a Spotify artist object into the picker candidate
-    shape: {id, name, image_url, followers, popularity, genres}.
-    image_url is the image closest to 300px wide (dropdown-sized),
-    or None when the artist has no image."""
+    shape: {id, name, image_url, followers, popularity, genres,
+    spotify_url}. image_url is the image closest to 300px wide
+    (dropdown-sized), or None when the artist has no image.
+    spotify_url is the artist's page on Spotify (Developer Policy
+    attribution link-back for the displayed name/image)."""
     images = [im for im in (a.get("images") or []) if im.get("url")]
     image_url = None
     if images:
@@ -196,6 +211,7 @@ def artist_candidate(a: dict) -> dict:
         "followers": int((a.get("followers") or {}).get("total", 0) or 0),
         "popularity": int(a.get("popularity", 0) or 0),
         "genres": list(a.get("genres") or []),
+        "spotify_url": _external_url(a, "artist", a.get("id", "")),
     }
 
 
@@ -204,7 +220,9 @@ def track_from_spotify(t: dict, album: dict | None = None) -> dict:
     object) into the playlist Track dict shape. popularity stays
     None when Spotify does not supply the field (Personal-tier apps
     receive no popularity) so the popularity provider can tell
-    "absent" apart from a real 0 and fall back to Deezer."""
+    "absent" apart from a real 0 and fall back to Deezer.
+    spotify_url / album_url are the Developer Policy attribution
+    link-backs for the track and its album."""
     alb = album or t.get("album") or {}
     images = [im for im in (alb.get("images") or []) if im.get("url")]
     image_url = ""
@@ -224,6 +242,8 @@ def track_from_spotify(t: dict, album: dict | None = None) -> dict:
         "isrc": (t.get("external_ids") or {}).get("isrc", ""),
         "popularity": t.get("popularity"),
         "image_url": image_url,
+        "spotify_url": _external_url(t, "track", t.get("id", "")),
+        "album_url": _external_url(alb, "album", alb.get("id", "")),
         "explicit": bool(t.get("explicit", False)),
         "is_playable": bool(t.get("is_playable", True)),
     }
