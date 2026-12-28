@@ -13,6 +13,11 @@ Steps:
      name they search is the one fetched from the ID's record.
   2. Enumerate the seed's full discography from Spotify, in release
      order with album track order preserved, deduped by recording.
+     Tracks hydrate from the album-track listings (simplified track
+     objects) — never via batch GET /tracks, whose per-ID quota
+     counting on the Personal tier exhausted the account quota;
+     see _discography for the two full-object-only fields (ISRC,
+     popularity) and how each is handled.
   3. Collect links from the seed to other artists, 1 hop only:
        - Spotify track artist credits on seed tracks (primary/featured)
        - Deezer per-track composers on seed tracks (writing)
@@ -72,10 +77,26 @@ class GraphBuilder:
                 continue
             seen_albums.add(alb.get("id"))
             stubs = self.spotify.album_tracks(alb["id"])
-            # Album-track stubs lack popularity/ISRC; enrich via /tracks when available.
-            raw = self.spotify.tracks([t["id"] for t in stubs]) if hasattr(self.spotify, "tracks") else stubs
-            raw = raw or stubs
-            for t in sorted(raw, key=lambda x: x.get("track_number", 0)):
+            # Hydrate from the album-track listings themselves — no
+            # batch GET /tracks enrichment. On the Personal tier that
+            # endpoint counts quota PER ID, and hydrating every
+            # discography through it is what exhausted the account
+            # quota (Dec 27 2026). The simplified track objects carry
+            # everything the builder consumes (title, artists,
+            # track_number, duration_ms, explicit, is_playable) plus
+            # the album object passed alongside. The two fields that
+            # exist only on full track objects are handled explicitly:
+            #   popularity — absent here, so Track.popularity is None
+            #     ("Spotify did not supply it"). On the Personal tier
+            #     Spotify omits it from full objects too, so nothing
+            #     changes on this tier.
+            #   ISRC (external_ids) — absent, so Track.isrc stays "".
+            #     Dedup falls back to its designed artist + base
+            #     title + duration key, and the popularity provider's
+            #     Deezer rank-by-ISRC join simply does not fire
+            #     (track popularity stays missing = neutral in the
+            #     penalty math) instead of burning quota to fetch it.
+            for t in sorted(stubs, key=lambda x: x.get("track_number", 0)):
                 tracks.append(Track.from_dict(track_from_spotify(t, alb)))
         return dedup_tracks(tracks)
 

@@ -139,6 +139,13 @@ class SpotifyClient:
         return list(self._paged(f"/albums/{album_id}/tracks"))
 
     def tracks(self, track_ids: list[str]) -> list[dict]:
+        """Batch-fetch full track objects. NOT used by discography
+        hydration any more: on the Personal tier this endpoint
+        counts quota per ID, and hydrating whole discographies
+        through it exhausted the account quota (Dec 27 2026) — the
+        graph builder hydrates from album-track listings instead.
+        Kept for callers that genuinely need full objects (ISRC,
+        popularity) for a bounded set of IDs."""
         out = []
         for i in range(0, len(track_ids), 50):
             res = self._get("/tracks", {"ids": ",".join(track_ids[i:i + 50])})
