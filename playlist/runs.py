@@ -32,7 +32,6 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from .models import ScoredTrack
 
@@ -89,12 +88,6 @@ class _BaseStore:
 
     def read_job(self, key: str) -> dict | None:
         return self._read_json(key)
-
-    def update_job(self, key: str, **fields: Any) -> dict:
-        record = self._read_json(key) or {}
-        record.update(fields)
-        self.write_job(key, record)
-        return record
 
 
 class LocalJobStore(_BaseStore):

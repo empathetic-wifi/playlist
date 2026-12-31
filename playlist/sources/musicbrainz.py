@@ -20,6 +20,20 @@ IO rules (the full limits, deliberately):
 503/429 responses (the service sheds load under its global cap)
 are retried with backoff inside the pacing limiter; every attempt
 counts in self.calls, which the job record reports per stage.
+
+Retry profiles are right-sized per call, not one ladder for
+everything (measured Dec 31, 2026: the old 8-attempt ladder's
+backoff was ~85% of per-call elapsed in bad weather):
+
+  - critical calls (the default: seed lookup, recordings browse,
+    search) get 5 attempts with sleeps of 2+4+6+8s — a total
+    backoff cap of 20s per logical call. Observed recoveries
+    completed within 3 retries; the cap keeps a public build from
+    sleeping for minutes on one call.
+  - non-critical calls (the crosswalk's per-artist url-rels
+    fallback) pass attempts=2, max_sleep_s=2: one short retry,
+    then the resolution degrades gracefully (no Spotify ID) and
+    the build moves on.
 """
 from __future__ import annotations
 
@@ -38,16 +52,22 @@ RECORDINGS_INC = "artist-credits+artist-rels+recording-rels+work-rels"
 
 class MusicBrainzClient:
     def __init__(self, user_agent: str, rate_limit_per_sec: float = 1.0,
-                 max_attempts: int = 8, sleep=time.sleep):
+                 max_attempts: int = 5, sleep=time.sleep):
         self.headers = {"User-Agent": user_agent, "Accept": "application/json"}
         self.limiter = RateLimiter(rate_limit_per_sec)
         self.max_attempts = max_attempts
         self._sleep = sleep
         self.calls = 0
 
-    def _get(self, path: str, params: dict | None = None) -> Any:
+    def _get(self, path: str, params: dict | None = None, *,
+             attempts: int | None = None,
+             max_sleep_s: float | None = None) -> Any:
+        """One logical call. `attempts` / `max_sleep_s` override the
+        client's critical-call retry profile for this call only
+        (the crosswalk fallback passes a short ladder)."""
+        tries = self.max_attempts if attempts is None else attempts
         last: Exception | None = None
-        for attempt in range(self.max_attempts):
+        for attempt in range(tries):
             self.calls += 1
             try:
                 return get_json(API + path,
@@ -59,8 +79,11 @@ class MusicBrainzClient:
                 if "HTTP 503" not in str(e):
                     raise
                 last = e  # 503: the service is shedding load; back off
-            if attempt + 1 < self.max_attempts:
-                self._sleep(min(30.0, 2.0 * (attempt + 1)))
+            if attempt + 1 < tries:
+                wait = 2.0 * (attempt + 1)
+                if max_sleep_s is not None:
+                    wait = min(wait, max_sleep_s)
+                self._sleep(min(30.0, wait))
         raise SourceError(f"MusicBrainz gave up on {path}: {last}")
 
     def search_artists(self, name: str, limit: int = 10) -> list[dict]:
@@ -69,21 +92,15 @@ class MusicBrainzClient:
         res = self._get("/artist", {"query": f'artist:"{name}"', "limit": limit})
         return res.get("artists", [])
 
-    def search_artist(self, name: str) -> dict | None:
-        artists = self.search_artists(name, limit=5)
-        for a in artists:
-            if a.get("name", "").casefold() == name.casefold():
-                return a
-        return artists[0] if artists else None
-
-    def artist_full(self, mbid: str) -> dict:
+    def artist_full(self, mbid: str, *, attempts: int | None = None,
+                    max_sleep_s: float | None = None) -> dict:
         """One artist with the full relation bundle: artist,
         recording and work relations plus URL relations (the
-        Spotify-ID attestation lives in the URL relations)."""
-        return self._get(f"/artist/{mbid}", {"inc": FULL_INC})
-
-    def artist_with_relations(self, mbid: str) -> dict:
-        return self.artist_full(mbid)
+        Spotify-ID attestation lives in the URL relations).
+        `attempts` / `max_sleep_s` select a shorter retry profile
+        for non-critical lookups (see the module docstring)."""
+        return self._get(f"/artist/{mbid}", {"inc": FULL_INC},
+                         attempts=attempts, max_sleep_s=max_sleep_s)
 
     def artist_recordings(self, mbid: str, limit: int = 100,
                           max_items: int | None = None) -> list[dict]:
@@ -103,8 +120,3 @@ class MusicBrainzClient:
                 return out
             if max_items is not None and len(out) >= max_items:
                 return out[:max_items]
-
-    def release_with_credits(self, mbid: str) -> dict:
-        """A release with per-track artist credits and release-level
-        relationships (producer/engineer/arranger roles live here)."""
-        return self._get(f"/release/{mbid}", {"inc": "recordings+artist-credits+release-rels+recording-rels"})

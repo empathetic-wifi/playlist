@@ -6,7 +6,9 @@ Stage 1 — gather (identity + ties):
      completed by playlist.identity.resolve_bundle — the pick is
      the decision; this only fills its per-source IDs.
   2. The seed's stats.fm record is resolved (Spotify-ID match,
-     exact-name fallback) for its popularity/followers.
+     exact-name fallback) for its popularity/followers. This is
+     independent of the tie collection, so it runs concurrently
+     with step 3 instead of adding its calls to the critical path.
   3. Ties are collected from MusicBrainz relationships, 1 hop:
        - artist relations: band memberships (and fellow band
          members through the band), collaborations;
@@ -18,9 +20,15 @@ Stage 1 — gather (identity + ties):
      artist, then collapsed per person by graph.ties — several
      roles for one person on one connection are one strong tie;
      distinct people are independent ties and accumulate.
-  4. The tied artists' MBIDs are converted to Spotify IDs by the
-     Wikidata crosswalk (batch; per-artist MusicBrainz url-rels
-     only for the residue).
+  4. The tied artists are ranked by strength, and only the ones
+     the pool will use (the top build.candidate_artists_cap) get
+     their MBIDs converted to Spotify IDs, by the Wikidata
+     crosswalk (batch; per-artist MusicBrainz url-rels only for
+     the residue). Crosswalking the full tied set was the
+     gather's dominant cost (measured Dec 31, 2026: ~23 of ~26
+     logical MusicBrainz calls, most of them for artists the cap
+     then discarded); artists past the cap never enter the pool,
+     so their IDs are never resolved.
 
 Stage 2 — pool (tracks):
   5. The strongest tied artists (config build.candidate_artists_cap)
@@ -81,6 +89,24 @@ class GraphBuilder:
         self.seed_recordings_limit = int(bcfg.get("seed_recordings_limit", 100))
 
     # -- stage 1: gather ---------------------------------------------
+    def _seed_statsfm(self, seed_name: str, seed_spotify: str | None):
+        """The seed's stats.fm record: (statsfm_id, record,
+        warning). Runs on its own thread during tie collection
+        (see gather), so it touches nothing but the stats.fm
+        client and returns its warning instead of appending it."""
+        try:
+            cands = self.statsfm.search_artists(seed_name) if seed_name else []
+            match = None
+            if seed_spotify:
+                match = self.statsfm.match_by_spotify(cands, {seed_spotify})
+            if match is None:
+                match = self.statsfm.match_exact_name(cands, seed_name)
+            if match is not None:
+                return match["id"], self.statsfm.artist(match["id"]), None
+            return None, {}, f"stats.fm: no artist match for seed '{seed_name}'"
+        except SourceError as e:
+            return None, {}, f"stats.fm seed lookup: {e}"
+
     def gather(self, bundle: dict) -> Gathered:
         warnings: list[str] = []
         counts = pop.new_counts()
@@ -90,48 +116,49 @@ class GraphBuilder:
         seed_name = resolved.get("name", "")
         seed_spotify = resolved.get("spotify_id")
 
-        # Seed stats.fm record (popularity/followers for the math).
-        try:
-            cands = self.statsfm.search_artists(seed_name) if seed_name else []
-            match = None
-            if seed_spotify:
-                match = self.statsfm.match_by_spotify(cands, {seed_spotify})
-            if match is None:
-                match = self.statsfm.match_exact_name(cands, seed_name)
-            if match is not None:
-                g.seed_statsfm_id = match["id"]
-                g.seed_statsfm = self.statsfm.artist(match["id"])
+        # The seed's stats.fm resolution is independent of the
+        # MusicBrainz tie collection: it runs concurrently with
+        # it, and its warning is spliced in afterwards at the
+        # position it would have had sequentially (first).
+        with ThreadPoolExecutor(max_workers=1) as ex:
+            seed_future = ex.submit(self._seed_statsfm, seed_name,
+                                    seed_spotify)
+            raw: dict[str, dict] = {}
+            mbid = resolved.get("mbid")
+            if mbid:
+                try:
+                    self._collect_ties(mbid, seed_name, raw, warnings)
+                except SourceError as e:
+                    warnings.append(f"musicbrainz ties: {e}")
             else:
-                warnings.append(f"stats.fm: no artist match for seed '{seed_name}'")
-        except SourceError as e:
-            warnings.append(f"stats.fm seed lookup: {e}")
+                warnings.append("no MusicBrainz MBID for the seed; "
+                                "tie collection skipped")
+            seed_id, seed_rec, seed_warn = seed_future.result()
+        if seed_warn:
+            warnings.insert(0, seed_warn)
+        g.seed_statsfm_id = seed_id
+        g.seed_statsfm = seed_rec
         if seed_spotify:
             g.artist_stats[seed_spotify] = pop.resolve_artist_stats(
                 g.seed_statsfm, counts)
 
-        # Ties from MusicBrainz.
-        raw: dict[str, dict] = {}
-        mbid = resolved.get("mbid")
-        if mbid:
-            try:
-                self._collect_ties(mbid, seed_name, raw, warnings)
-            except SourceError as e:
-                warnings.append(f"musicbrainz ties: {e}")
-        else:
-            warnings.append("no MusicBrainz MBID for the seed; tie collection skipped")
-
-        # Crosswalk: tied MBIDs -> Spotify IDs (Wikidata batch first).
-        mbids = [t["mbid"] for t in raw.values() if t.get("mbid")]
+        # Rank first, crosswalk second: only the artists the pool
+        # will use get their Spotify IDs resolved. Entries past
+        # the cap keep spotify_id/qid None — pool_from slices them
+        # off before reading either.
+        ranked = sorted(raw.values(), key=lambda t: -t["strength"])
+        used = ranked[: self.candidate_artists_cap]
+        mbids = [t["mbid"] for t in used if t.get("mbid")]
         walked = identity.crosswalk(mbids, self.wikidata, self.musicbrainz,
                                     warnings) if mbids else {}
-        for entry in raw.values():
+        for entry in ranked:
             w = walked.get(entry.get("mbid") or "", {})
             entry["spotify_id"] = w.get("spotify_id")
             entry["qid"] = w.get("qid")
             entry["ties"] = assemble_tie_facts(
                 [{**link, "person_id": entry["spotify_id"] or entry.get("mbid") or ""}
                  for link in entry["raw_links"]])
-        g.tied = sorted(raw.values(), key=lambda t: -t["strength"])
+        g.tied = ranked
         return g
 
     def _collect_ties(self, seed_mbid: str, seed_name: str,

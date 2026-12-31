@@ -30,6 +30,15 @@ API = "https://www.wikidata.org/w/api.php"
 SPARQL_API = "https://query.wikidata.org/sparql"
 BATCH = 50  # wbgetentities IDs per request / SPARQL VALUES per query
 
+# The longest Retry-After sleep this client will ever take. The
+# SPARQL endpoint has been observed answering 429 with a
+# Retry-After of 390s (Dec 31, 2026): honouring that inside a
+# build is a black hole, not backoff. A provider asking for more
+# than this is treated as a failure — the caller falls through to
+# its fallback (the crosswalk's per-artist url-rels path) instead
+# of sleeping.
+RETRY_AFTER_CAP_S = 30
+
 _SPOTIFY_ARTIST_URL = re.compile(r"open\.spotify\.com/artist/([A-Za-z0-9]+)")
 
 
@@ -105,7 +114,9 @@ class WikidataClient:
         load with 429s (the SPARQL endpoint especially), and a
         crosswalk that gives up on the first one degrades every
         build to the slow per-artist fallback. Backoff honours the
-        provider's Retry-After when it sent one."""
+        provider's Retry-After up to RETRY_AFTER_CAP_S; a longer
+        Retry-After raises immediately, so the caller falls
+        through to its fallback instead of sleeping it out."""
         last: Exception | None = None
         for attempt in range(self.max_attempts):
             self.calls += 1
@@ -114,6 +125,9 @@ class WikidataClient:
                                 limiter=self.limiter)
             except RateLimitError as e:
                 last = e
+                if e.retry_after is not None \
+                        and e.retry_after > RETRY_AFTER_CAP_S:
+                    raise  # asked to wait longer than a build can
                 if attempt + 1 < self.max_attempts:
                     wait = e.retry_after if e.retry_after is not None \
                         else min(20.0, 2.0 * (attempt + 1))
@@ -126,10 +140,6 @@ class WikidataClient:
         res = self._get({"action": "wbsearchentities", "search": name,
                          "language": "en", "type": "item", "limit": limit})
         return res.get("search", [])
-
-    def search_entity(self, name: str) -> dict | None:
-        hits = self.search_entities(name, limit=1)
-        return hits[0] if hits else None
 
     # -- entities ------------------------------------------------------
     def get_entities(self, qids: Iterable[str]) -> dict[str, dict]:
@@ -149,19 +159,6 @@ class WikidataClient:
 
     def entity(self, qid: str) -> dict:
         return self.get_entities([qid]).get(qid, {})
-
-    def identity(self, qid: str) -> dict:
-        """parse_identity of one entity, fetched fresh."""
-        return parse_identity(self.entity(qid))
-
-    def memberships(self, qid: str) -> list[str]:
-        """QIDs of groups this entity is a member of (P463)."""
-        return self.identity(qid)["member_of"]
-
-    def aliases(self, qid: str) -> list[str]:
-        ent = self.entity(qid)
-        en = (ent.get("aliases") or {}).get("en", [])
-        return [a.get("value", "") for a in en if a.get("value")]
 
     # -- crosswalk -----------------------------------------------------
     def spotify_ids_for_mbids(self, mbids: Iterable[str]) -> dict[str, dict]:

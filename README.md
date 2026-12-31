@@ -15,24 +15,30 @@ API integration anywhere in it.
 browser (imsoniche.com)          this repo
 ─────────────────────────        ────────────────────────────────
 GET  /search?q=            ──▶   one worker Lambda
-POST /lists  {picked           │  search: Wikidata + MusicBrainz
+POST /lists  {picked           │  search: Wikidata-first
               candidate}       │  build:  identity → MusicBrainz
 GET  /lists/{job_id}  ◀──      │         ties → stats.fm tracks
   (polled every 500 ms)        │         → Jev scoring → top 20
                                └  job records in S3 (expire in 1 day)
 ```
 
-- **Search** returns merged artist candidates from Wikidata and
-  MusicBrainz (name, description, life dates, and each source's
-  IDs). Candidates are never auto-picked: same-name artists are
-  the normal case (two Steve Lacys, both with Spotify IDs), so the
+- **Search** is Wikidata-first: the candidate list (name,
+  description, life dates, and the source IDs Wikidata carries)
+  comes from two Wikidata calls, with no MusicBrainz work on the
+  critical path. When the Wikidata result is thin — fewer than
+  `search.fast_min_resolved` of its candidates carrying a
+  MusicBrainz or Spotify ID, the niche-artist failure mode — the
+  merged Wikidata + MusicBrainz search runs as the fallback.
+  Candidates are never auto-picked: same-name artists are the
+  normal case (two Steve Lacys, both with Spotify IDs), so the
   visitor's pick is the identity decision, and the build request
   carries the picked candidate's IDs.
 - **Build** runs asynchronously in the same Lambda. Stages, each
   timed and counted on the job record: *gathering ties* (the
   picked bundle is completed from Wikidata/MusicBrainz; the tie
-  graph is collected from MusicBrainz relationships; tied artists
-  are converted to Spotify IDs through the Wikidata batch
+  graph is collected from MusicBrainz relationships; the
+  strongest tied artists — the ones the pool will use — are
+  converted to Spotify IDs through the Wikidata batch
   crosswalk), *building pool* (the strongest tied artists are
   resolved on stats.fm and their top tracks fetched in parallel,
   deduped by recording), *scoring* (every pool track is scored by
@@ -52,8 +58,8 @@ GET  /lists/{job_id}  ◀──      │         ties → stats.fm tracks
 
 | Source | Job | Notes |
 | --- | --- | --- |
-| Wikidata | Identity + ID crosswalk | Candidate descriptions/life dates; P1902 (Spotify ID) and P434 (MusicBrainz ID) claims; SPARQL batch converts up to 50 MBIDs per query. |
-| MusicBrainz | Tie graph | Artist/recording/work relationships: memberships, collaborations, credits, samples, covers. Paced at exactly 1 req/s; lookups carry the full relationship bundle; collections browsed at limit=100. Never used for popularity. |
+| Wikidata | Identity + ID crosswalk | Candidate descriptions/life dates; P1902 (Spotify ID) and P434 (MusicBrainz ID) claims; SPARQL batch converts up to 50 MBIDs per query. A 429 Retry-After longer than 30s is treated as failure, never slept out — the caller falls back instead. |
+| MusicBrainz | Tie graph | Artist/recording/work relationships: memberships, collaborations, credits, samples, covers. Paced at exactly 1 req/s; lookups carry the full relationship bundle; collections browsed at limit=100. Never used for popularity. Retries are right-sized per call: critical calls get 5 attempts with total backoff capped at 20s; the crosswalk's per-artist fallback gets 2 attempts and one short sleep. |
 | stats.fm | Tracks + popularity | Top tracks per artist with Spotify track IDs and ISRCs, fetched in parallel; Spotify popularity and follower counts for the penalty math. Makes no identity decisions. |
 | TypeSafe (Jev) | Judgment | Three Nouls per track — `related`, `new`, `is_significant` — batched 25 tracks per call on `jev-1.16.0`. Everything else is arithmetic in code (see `playlist/scoring/rubric.md`). |
 
