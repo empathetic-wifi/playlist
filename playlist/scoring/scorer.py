@@ -111,6 +111,8 @@ class Scorer:
     def __init__(self, jev: JevClient, cfg: dict):
         self.jev = jev
         self.cfg = cfg
+        self.jev_calls = 0     # ask() calls made by the latest score_pool
+        self.jev_batches = 0   # block calls among them
 
     def _finalize(self, pool: Pool, cand: Candidate, a: dict) -> ScoredTrack:
         """The per-track math, shared by the single-track and batched
@@ -134,6 +136,7 @@ class Scorer:
             final_score=base * (1.0 - effective_penalty))
 
     def score_one(self, pool: Pool, cand: Candidate) -> ScoredTrack:
+        self.jev_calls += 1
         res = self.jev.ask(render_state(pool, cand), QUESTIONS)
         return self._finalize(pool, cand, res["answers"])
 
@@ -145,6 +148,8 @@ class Scorer:
         back None (the caller counts it as failed)."""
         answers: dict[int, dict] = {}
         try:
+            self.jev_calls += 1
+            self.jev_batches += 1
             res = self.jev.ask(render_block_state(pool, block), block_questions(block))
             raw = res["answers"]
             for i in range(len(block)):
@@ -166,8 +171,13 @@ class Scorer:
                 out.append(None)
         return out
 
-    def score_pool(self, pool: Pool) -> tuple[list[ScoredTrack], int]:
-        """Returns (scored tracks, number of failed tracks)."""
+    def score_pool(self, pool: Pool) -> tuple[list[ScoredTrack], int, dict]:
+        """Returns (scored tracks, number of failed tracks, stats).
+        Stats carry the Jev usage the job record reports for the
+        scoring stage: {jev_calls, jev_batches, tracks_scored,
+        tracks_failed, model}."""
+        self.jev_calls = 0
+        self.jev_batches = 0
         scored: list[ScoredTrack] = []
         failed = 0
         workers = int(self.cfg["scoring"].get("concurrency", 8))
@@ -198,4 +208,7 @@ class Scorer:
             else:
                 scored.append(out)
         scored.sort(key=lambda s: s.final_score, reverse=True)
-        return scored, failed
+        stats = {"jev_calls": self.jev_calls, "jev_batches": self.jev_batches,
+                 "tracks_scored": len(scored), "tracks_failed": failed,
+                 "model": self.cfg.get("jev", {}).get("model")}
+        return scored, failed, stats

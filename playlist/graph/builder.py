@@ -1,257 +1,349 @@
-"""Graph builder: seed artist -> candidate pool (1 hop).
+"""Graph builder: seed artist -> candidate pool (1 hop), in the
+two stages the job record times separately.
 
-Steps:
-  1. Resolve the seed artist on Spotify. Primary path: the picker
-     supplies a Spotify artist ID and the artist is fetched directly
-     by ID (get_artist) — canonical name, popularity, followers and
-     genres all come from that record, and no name search happens.
-     Fallback path (bare name input): exact-name match preferred,
-     since Spotify search returns wrong artists for common names.
-     Note the name-based sources below (MusicBrainz, Discogs, Deezer,
-     stub sources) still search by the seed's canonical name even on
-     the ID path — they have no Spotify-ID key to look up by; the
-     name they search is the one fetched from the ID's record.
-  2. Enumerate the seed's full discography from Spotify, in release
-     order with album track order preserved, deduped by recording.
-     Tracks hydrate from the album-track listings (simplified track
-     objects) — never via batch GET /tracks, whose per-ID quota
-     counting on the Personal tier exhausted the account quota;
-     see _discography for the two full-object-only fields (ISRC,
-     popularity) and how each is handled.
-  3. Collect links from the seed to other artists, 1 hop only:
-       - Spotify track artist credits on seed tracks (primary/featured)
-       - Deezer per-track composers on seed tracks (writing)
-       - MusicBrainz recording/artist relationships (sample, cover,
-         remix, production, performance, technical, membership)
-       - Discogs release extraartists (production, performance,
-         technical, arrangement — raw roles parsed in ties.py)
-       - PRO / WhoSampled / SecondHandSongs sources (stubbed in v1;
-         they return no links — see sources/stubs.py and README)
-  4. Enumerate each linked artist's Spotify discography. Every track
-     becomes a candidate carrying tie facts: the artist-level links
-     that connect its primary artist to the seed, plus a featured tie
-     when the seed appears on the candidate track itself. (Per-track
-     credit enumeration for every candidate track is out of scope for
-     v1; the tie facts are the artist-level connection, stated plainly.)
-  5. Dedup candidates by recording, drop seed-primary tracks, resolve
-     popularity/followers per artist and per track for the popularity
-     math — per field Spotify -> Deezer via popularity_provider (the
-     Personal-tier Spotify app returns none of these fields), with
-     per-field source counts logged on the pool.
+Stage 1 — gather (identity + ties):
+  1. The picked candidate bundle {qid, mbid, spotify_id} is
+     completed by playlist.identity.resolve_bundle — the pick is
+     the decision; this only fills its per-source IDs.
+  2. The seed's stats.fm record is resolved (Spotify-ID match,
+     exact-name fallback) for its popularity/followers.
+  3. Ties are collected from MusicBrainz relationships, 1 hop:
+       - artist relations: band memberships (and fellow band
+         members through the band), collaborations;
+       - recording relations on the seed's recordings: credits
+         (production, writing, performance, technical), samples,
+         covers, remixes;
+       - work relations behind those recordings: writers.
+     Every connection is recorded as raw links naming the tied
+     artist, then collapsed per person by graph.ties — several
+     roles for one person on one connection are one strong tie;
+     distinct people are independent ties and accumulate.
+  4. The tied artists' MBIDs are converted to Spotify IDs by the
+     Wikidata crosswalk (batch; per-artist MusicBrainz url-rels
+     only for the residue).
 
-A failing optional source is recorded in pool.warnings and skipped;
-the build continues with what the remaining sources returned.
+Stage 2 — pool (tracks):
+  5. The strongest tied artists (config build.candidate_artists_cap)
+     are resolved on stats.fm — Spotify-ID match counts as verified
+     identity, exact-name match is the marked fallback — and their
+     top tracks are fetched in parallel. Each track becomes a
+     candidate carrying the tied artist's tie facts, plus a
+     featured tie when the seed appears on the track itself.
+  6. Candidates are deduped by recording; seed-primary tracks are
+     excluded; popularity fields are counted per source on the
+     pool (graph.popularity_provider).
+
+A failing optional source is recorded in pool.warnings and
+skipped; the build continues with what the remaining sources
+returned. Discogs is not a source: MusicBrainz relationships
+carry the credit evidence (the per-release liner-note depth
+Discogs adds at the long tail is the accepted trade).
 """
 from __future__ import annotations
 
-from typing import Any
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 
-from ..models import Pool, Track, Candidate
+from .. import identity
+from ..models import Pool, Track, Candidate, TieFact
 from ..sources.http import SourceError
-from ..sources.spotify import track_from_spotify
 from . import popularity_provider as pop
-from .dedup import dedup_tracks
+from .dedup import is_duplicate
 from .ties import assemble_tie_facts
 
 
+@dataclass
+class Gathered:
+    """Stage 1's output: the resolved seed and its tied artists,
+    each with collapsed tie facts and (where the crosswalk placed
+    them) Spotify IDs."""
+    bundle: dict
+    seed_statsfm_id: int | None = None
+    seed_statsfm: dict = field(default_factory=dict)
+    tied: list[dict] = field(default_factory=list)  # {mbid, name, strength,
+                                                    #  ties: [TieFact],
+                                                    #  spotify_id, qid}
+    warnings: list[str] = field(default_factory=list)
+    counts: dict = field(default_factory=dict)
+    artist_stats: dict = field(default_factory=dict)
+
+
 class GraphBuilder:
-    def __init__(self, spotify, deezer=None, musicbrainz=None, discogs=None,
-                 wikidata=None, extra_sources: list | None = None,
-                 cfg: dict | None = None):
-        self.spotify = spotify
-        self.deezer = deezer
+    def __init__(self, statsfm, musicbrainz, wikidata, cfg: dict | None = None):
+        self.statsfm = statsfm
         self.musicbrainz = musicbrainz
-        self.discogs = discogs
         self.wikidata = wikidata
-        self.extra_sources = extra_sources or []
         self.cfg = cfg or {}
+        bcfg = self.cfg.get("build", {})
+        self.candidate_artists_cap = int(bcfg.get("candidate_artists_cap", 10))
+        self.tracks_per_artist = int(bcfg.get("tracks_per_artist", 10))
+        self.seed_recordings_limit = int(bcfg.get("seed_recordings_limit", 100))
 
-    # -- discography ------------------------------------------------
-    def _discography(self, artist_id: str) -> list[Track]:
-        albums = self.spotify.artist_albums(artist_id)
-        albums = sorted(albums, key=lambda a: (a.get("release_date", ""), a.get("name", "")))
-        tracks: list[Track] = []
-        seen_albums: set[str] = set()
-        for alb in albums:
-            if alb.get("id") in seen_albums:
-                continue
-            seen_albums.add(alb.get("id"))
-            stubs = self.spotify.album_tracks(alb["id"])
-            # Hydrate from the album-track listings themselves — no
-            # batch GET /tracks enrichment. On the Personal tier that
-            # endpoint counts quota PER ID, and hydrating every
-            # discography through it is what exhausted the account
-            # quota (Dec 27 2026). The simplified track objects carry
-            # everything the builder consumes (title, artists,
-            # track_number, duration_ms, explicit, is_playable) plus
-            # the album object passed alongside. The two fields that
-            # exist only on full track objects are handled explicitly:
-            #   popularity — absent here, so Track.popularity is None
-            #     ("Spotify did not supply it"). On the Personal tier
-            #     Spotify omits it from full objects too, so nothing
-            #     changes on this tier.
-            #   ISRC (external_ids) — absent, so Track.isrc stays "".
-            #     Dedup falls back to its designed artist + base
-            #     title + duration key, and the popularity provider's
-            #     Deezer rank-by-ISRC join simply does not fire
-            #     (track popularity stays missing = neutral in the
-            #     penalty math) instead of burning quota to fetch it.
-            for t in sorted(stubs, key=lambda x: x.get("track_number", 0)):
-                tracks.append(Track.from_dict(track_from_spotify(t, alb)))
-        return dedup_tracks(tracks)
-
-    # -- link collection ---------------------------------------------
-    def _collect_links(self, seed_name: str, seed_id: str,
-                         seed_tracks: list[Track], warnings: list[str]) -> dict[str, dict]:
-        """Returns {person_key: {name, spotify_id, raw_links:[...]}}."""
-        linked: dict[str, dict] = {}
-
-        def add(name: str, spotify_id: str, role: str, via: str, link_type: str = ""):
-            if not name or (spotify_id and spotify_id == seed_id) or name.casefold() == seed_name.casefold():
-                return
-            key = spotify_id or name.casefold()
-            entry = linked.setdefault(key, {"name": name, "spotify_id": spotify_id, "raw_links": []})
-            entry["raw_links"].append({"person_name": name, "person_id": spotify_id,
-                                       "role": role, "via": via, "link_type": link_type})
-
-        # Spotify artist credits on seed tracks
-        for t in seed_tracks:
-            for aid, aname in zip(t.artist_ids, t.artist_names):
-                role = "Primary" if aid == t.artist_ids[0] else "Featuring"
-                add(aname, aid, role, f"credited on seed track '{t.title}'",
-                    "primary" if aid == t.artist_ids[0] else "featured")
-
-        # Deezer composers on seed tracks (writing)
-        if self.deezer is not None:
-            try:
-                dz = self.deezer.search_artist(seed_name)
-                if dz:
-                    for alb in self.deezer.artist_albums(dz["id"]):
-                        for tr in self.deezer.album_tracks(alb["id"]):
-                            full = self.deezer.track(tr["id"])
-                            for comp in (full.get("contributors") or []):
-                                if comp.get("role") == "Composer":
-                                    add(comp.get("name", ""), "", "Composer",
-                                        f"composer on seed track '{tr.get('title', '')}'", "writing")
-            except SourceError as e:
-                warnings.append(f"deezer: {e}")
-
-        # MusicBrainz relationships for the seed artist
-        if self.musicbrainz is not None:
-            try:
-                mb = self.musicbrainz.search_artist(seed_name)
-                if mb:
-                    rel_artist = self.musicbrainz.artist_with_relations(mb["id"])
-                    for rel in rel_artist.get("relations", []):
-                        target = (rel.get("artist") or {}).get("name", "")
-                        rtype = rel.get("type", "")
-                        lt = "membership" if rtype == "member of band" else ""
-                        add(target, "", rtype, f"MusicBrainz artist relation '{rtype}'", lt)
-                    for rec in self.musicbrainz.artist_recordings(mb["id"]):
-                        for rel in rec.get("relations", []):
-                            target = ((rel.get("recording") or {}).get("title")
-                                      or (rel.get("artist") or {}).get("name") or "")
-                            add(target, "", rel.get("type", ""),
-                                f"MusicBrainz relation on '{rec.get('title', '')}'")
-            except SourceError as e:
-                warnings.append(f"musicbrainz: {e}")
-
-        # Discogs extraartists on seed releases
-        if self.discogs is not None:
-            try:
-                hit = self.discogs.search_artist(seed_name)
-                if hit:
-                    for rel in self.discogs.artist_releases(hit["id"])[:50]:
-                        full = self.discogs.release(rel["id"])
-                        for ea in full.get("extraartists", []):
-                            add(ea.get("name", ""), "", ea.get("role", ""),
-                                f"credited on seed release '{full.get('title', '')}'")
-            except SourceError as e:
-                warnings.append(f"discogs: {e}")
-
-        # Stubbed web sources (PRO / WhoSampled / SecondHandSongs):
-        # interface present, returns no links in v1 by design.
-        for src in self.extra_sources:
-            try:
-                for fn in ("writing_credits_for_artist", "samples_for_artist", "covers_for_artist"):
-                    if hasattr(src, fn):
-                        for link in getattr(src, fn)(seed_name):
-                            add(link.get("person_name", ""), link.get("person_id", ""),
-                                link.get("role", ""), link.get("via", ""), link.get("link_type", ""))
-            except Exception as e:  # a stub must never break the build
-                warnings.append(f"{getattr(src, 'name', 'source')}: {e}")
-        return linked
-
-    # -- build ---------------------------------------------------------
-    def build(self, seed_artist_name: str | None = None,
-              artist_id: str | None = None) -> Pool:
-        """Build the pool for a seed given by Spotify artist ID
-        (primary — the picker path) or by name (fallback). When both
-        are given, the ID wins and the name is ignored."""
+    # -- stage 1: gather ---------------------------------------------
+    def gather(self, bundle: dict) -> Gathered:
         warnings: list[str] = []
-        if artist_id:
-            # Direct fetch by ID; never a name search. getattr keeps
-            # duck-typed clients that only expose .artist() working.
-            fetch = getattr(self.spotify, "get_artist", None) or self.spotify.artist
-            seed = fetch(artist_id)
-            if not seed:
-                raise ValueError(f"seed artist not found on Spotify by ID: {artist_id}")
-        elif seed_artist_name:
-            seed = self.spotify.search_artist(seed_artist_name)
-            if not seed:
-                raise ValueError(f"seed artist not found on Spotify: {seed_artist_name}")
-        else:
-            raise ValueError("build requires a seed artist_id or a seed artist name")
-        seed_id, seed_name = seed.get("id") or artist_id, seed["name"]
-        # Popularity fields resolve Spotify -> Deezer per field: the
-        # Personal-tier Spotify app returns no popularity/followers,
-        # so on that tier every field lands on the Deezer fallback
-        # (or missing). Counts are logged on the pool at the end.
         counts = pop.new_counts()
-        dz_cache: dict = {}
-        artist_stats = {seed_id: pop.resolve_artist_stats(
-            seed_name, seed, self.deezer, self.cfg, counts, warnings, dz_cache)}
-        seed_tracks = self._discography(seed_id)
-        linked = self._collect_links(seed_name, seed_id, seed_tracks, warnings)
+        resolved = identity.resolve_bundle(bundle, self.wikidata,
+                                           self.musicbrainz)
+        g = Gathered(bundle=resolved, warnings=warnings, counts=counts)
+        seed_name = resolved.get("name", "")
+        seed_spotify = resolved.get("spotify_id")
 
-        seed_track_ids = {t.id for t in seed_tracks}
-        candidates: list[Candidate] = []
-        for entry in linked.values():
-            sp_id = entry["spotify_id"]
-            if not sp_id:
-                # Name-only link (credits databases): resolve on Spotify by exact name.
-                found = self.spotify.search_artist(entry["name"])
-                if not found:
-                    continue
-                sp_id = found["id"]
-                for raw in entry["raw_links"]:
-                    raw["person_id"] = sp_id
+        # Seed stats.fm record (popularity/followers for the math).
+        try:
+            cands = self.statsfm.search_artists(seed_name) if seed_name else []
+            match = None
+            if seed_spotify:
+                match = self.statsfm.match_by_spotify(cands, {seed_spotify})
+            if match is None:
+                match = self.statsfm.match_exact_name(cands, seed_name)
+            if match is not None:
+                g.seed_statsfm_id = match["id"]
+                g.seed_statsfm = self.statsfm.artist(match["id"])
+            else:
+                warnings.append(f"stats.fm: no artist match for seed '{seed_name}'")
+        except SourceError as e:
+            warnings.append(f"stats.fm seed lookup: {e}")
+        if seed_spotify:
+            g.artist_stats[seed_spotify] = pop.resolve_artist_stats(
+                g.seed_statsfm, counts)
+
+        # Ties from MusicBrainz.
+        raw: dict[str, dict] = {}
+        mbid = resolved.get("mbid")
+        if mbid:
             try:
-                aobj = self.spotify.artist(sp_id)
-                artist_stats[sp_id] = pop.resolve_artist_stats(
-                    entry["name"], aobj, self.deezer, self.cfg, counts, warnings, dz_cache)
+                self._collect_ties(mbid, seed_name, raw, warnings)
             except SourceError as e:
-                warnings.append(f"spotify artist {entry['name']}: {e}")
-            ties = assemble_tie_facts(entry["raw_links"])
-            for t in self._discography(sp_id):
-                if t.id in seed_track_ids:
-                    continue
-                candidates.append(Candidate(track=t, ties=list(ties)))
+                warnings.append(f"musicbrainz ties: {e}")
+        else:
+            warnings.append("no MusicBrainz MBID for the seed; tie collection skipped")
 
-        # Dedup candidates by recording, preserving first occurrence.
-        from .dedup import is_duplicate
+        # Crosswalk: tied MBIDs -> Spotify IDs (Wikidata batch first).
+        mbids = [t["mbid"] for t in raw.values() if t.get("mbid")]
+        walked = identity.crosswalk(mbids, self.wikidata, self.musicbrainz,
+                                    warnings) if mbids else {}
+        for entry in raw.values():
+            w = walked.get(entry.get("mbid") or "", {})
+            entry["spotify_id"] = w.get("spotify_id")
+            entry["qid"] = w.get("qid")
+            entry["ties"] = assemble_tie_facts(
+                [{**link, "person_id": entry["spotify_id"] or entry.get("mbid") or ""}
+                 for link in entry["raw_links"]])
+        g.tied = sorted(raw.values(), key=lambda t: -t["strength"])
+        return g
+
+    def _collect_ties(self, seed_mbid: str, seed_name: str,
+                      tied: dict[str, dict], warnings: list[str]) -> None:
+        """Fill `tied` ({key: {mbid, name, strength, raw_links}})
+        from the seed's MusicBrainz relationships."""
+
+        def add(mbid, name, role, via, link_type=""):
+            if not name or (mbid and mbid == seed_mbid) \
+                    or name.casefold() == seed_name.casefold():
+                return
+            key = mbid or ("name:" + name.casefold())
+            slot = tied.setdefault(key, {"mbid": mbid or "", "name": name,
+                                         "strength": 0, "raw_links": []})
+            slot["raw_links"].append({"person_name": name, "role": role,
+                                      "via": via, "link_type": link_type})
+            slot["strength"] += 1
+
+        mb = self.musicbrainz
+        # Artist-level relations: memberships + collaborations.
+        try:
+            seed_ent = mb.artist_full(seed_mbid)
+        except SourceError as e:
+            warnings.append(f"musicbrainz seed artist fetch failed: {e}")
+            seed_ent = {}
+        band_mbids = []
+        for rel in seed_ent.get("relations", []):
+            rtype = (rel.get("type") or "").casefold()
+            artist = rel.get("artist") or {}
+            if "member of band" in rtype and rel.get("direction") != "backward":
+                band_mbids.append((artist.get("id"), artist.get("name")))
+                add(artist.get("id"), artist.get("name"), "member of band",
+                    f"{seed_name} is a member of {artist.get('name')}", "membership")
+            elif rtype in ("collaboration", "vocal supporting", "instrument supporting"):
+                add(artist.get("id"), artist.get("name"), rel.get("type") or "",
+                    f"MusicBrainz artist relation: {rel.get('type')}")
+        # Bandmates: members of the seed's bands are tied through the band.
+        for band_mbid, band_name in band_mbids:
+            if not band_mbid:
+                continue
+            try:
+                band_ent = mb.artist_full(band_mbid)
+            except SourceError as e:
+                warnings.append(f"musicbrainz band fetch {band_name}: {e}")
+                continue
+            for rel in band_ent.get("relations", []):
+                if "member" not in (rel.get("type") or "").casefold():
+                    continue
+                artist = rel.get("artist") or {}
+                add(artist.get("id"), artist.get("name"), "band member",
+                    f"fellow member of {band_name} with {seed_name}", "membership")
+
+        # Recording-level relations on the seed's recordings.
+        try:
+            recordings = mb.artist_recordings(
+                seed_mbid, limit=100, max_items=self.seed_recordings_limit)
+        except SourceError as e:
+            warnings.append(f"musicbrainz seed recordings fetch failed: {e}")
+            recordings = []
+        for rec in recordings:
+            title = rec.get("title", "")
+            for rel in rec.get("relations", []):
+                target = rel.get("target-type")
+                rtype = (rel.get("type") or "").casefold()
+                if target == "artist" and rel.get("artist"):
+                    a = rel["artist"]
+                    add(a.get("id"), a.get("name"), rel.get("type") or "",
+                        f"{rel.get('type')} on seed recording \"{title}\"")
+                elif target == "recording" and rel.get("recording"):
+                    lt = ("sample" if "sample" in rtype else
+                          "cover" if "cover" in rtype else
+                          "remix" if "remix" in rtype else None)
+                    if lt:
+                        for c in rel["recording"].get("artist-credit") or []:
+                            a = c.get("artist") or {}
+                            add(a.get("id"), a.get("name"), rel.get("type") or "",
+                                f"seed recording \"{title}\" — {rel.get('type')} — "
+                                f"\"{rel['recording'].get('title')}\"", lt)
+                elif target == "work" and rel.get("work"):
+                    for wrel in rel["work"].get("relations", []) or []:
+                        if wrel.get("target-type") == "artist" and wrel.get("artist"):
+                            a = wrel["artist"]
+                            role = wrel.get("type") or "writer"
+                            add(a.get("id"), a.get("name"), role,
+                                f"{role} of the work behind seed recording \"{title}\"",
+                                "writing")
+
+    # -- stage 2: pool -------------------------------------------------
+    def pool_from(self, g: Gathered) -> Pool:
+        warnings = g.warnings
+        counts = g.counts
+        seed_name = g.bundle.get("name", "")
+        seed_spotify = g.bundle.get("spotify_id")
+        tied = g.tied[: self.candidate_artists_cap]
+
+        # Resolve every tied artist on stats.fm (searches in parallel).
+        def resolve(entry):
+            try:
+                cands = self.statsfm.search_artists(entry["name"])
+            except SourceError as e:
+                return entry, None, False, f"stats.fm search for '{entry['name']}': {e}"
+            match = None
+            if entry.get("spotify_id"):
+                match = self.statsfm.match_by_spotify(cands, {entry["spotify_id"]})
+            verified = match is not None
+            if match is None:
+                match = self.statsfm.match_exact_name(cands, entry["name"])
+            if match is None:
+                return entry, None, False, f"stats.fm: no artist match for tied artist '{entry['name']}'"
+            return entry, match, verified, ""
+
+        resolved: list[tuple[dict, dict, bool]] = []
+        if tied:
+            with ThreadPoolExecutor(max_workers=self.statsfm.max_workers) as ex:
+                for entry, match, verified, warn in ex.map(resolve, tied):
+                    if warn:
+                        warnings.append(warn)
+                    if match is not None:
+                        resolved.append((entry, match, verified))
+
+        # Artist records + top tracks, in parallel.
+        artist_records: dict[int, dict] = {}
+        if resolved:
+            with ThreadPoolExecutor(max_workers=self.statsfm.max_workers) as ex:
+                for (entry, match, _v), record in zip(
+                        resolved,
+                        ex.map(lambda item: self._artist_or_empty(item[1]["id"]),
+                               resolved)):
+                    artist_records[match["id"]] = record
+        top = self.statsfm.top_tracks_parallel(
+            [m["id"] for _e, m, _v in resolved], limit=self.tracks_per_artist)
+
+        candidates: list[Candidate] = []
+        for entry, match, verified in resolved:
+            record = artist_records.get(match["id"], {})
+            tied_spotify = entry.get("spotify_id") \
+                or (self.statsfm.spotify_ids_of(match) or [None])[0]
+            stats_key = tied_spotify or f"statsfm:{match['id']}"
+            g.artist_stats[stats_key] = pop.resolve_artist_stats(record, counts)
+            entry["identity_verified"] = verified
+            for tr in top.get(match["id"], []):
+                cand = self._candidate(tr, entry, match, tied_spotify,
+                                       seed_name, seed_spotify)
+                if cand is not None:
+                    candidates.append(cand)
+
         deduped: list[Candidate] = []
         for c in candidates:
             if any(is_duplicate(c.track, d.track) for d in deduped):
                 continue
             deduped.append(c)
-        # Track-level popularity fallback (Deezer rank via ISRC) for
-        # candidates Spotify gave no popularity for, then log the
-        # per-field sources + coverage on the pool record.
-        isrc_cache: dict = {}
         for c in deduped:
-            pop.resolve_track_popularity(c.track, self.deezer, counts, isrc_cache)
-        return Pool(seed_artist_id=seed_id, seed_artist_name=seed_name,
-                    seed_discography=seed_tracks, candidates=deduped,
-                    artist_stats=artist_stats, warnings=warnings,
+            pop.note_track_popularity(c.track, counts)
+        return Pool(seed_artist_id=seed_spotify or "",
+                    seed_artist_name=seed_name,
+                    seed_ids={"qid": g.bundle.get("qid"),
+                              "mbid": g.bundle.get("mbid"),
+                              "spotify": seed_spotify,
+                              "statsfm": g.seed_statsfm_id},
+                    candidates=deduped, artist_stats=g.artist_stats,
+                    warnings=warnings,
                     popularity_stats=pop.finish_counts(counts, len(deduped)))
+
+    def _artist_or_empty(self, statsfm_id: int) -> dict:
+        try:
+            return self.statsfm.artist(statsfm_id)
+        except Exception:
+            return {}
+
+    def _candidate(self, tr: dict, entry: dict, match: dict,
+                   tied_spotify: str | None, seed_name: str,
+                   seed_spotify: str | None) -> Candidate | None:
+        artists = tr.get("artists") or []
+        if not artists:
+            return None
+        primary = artists[0]
+        primary_name = primary.get("name", "")
+        primary_spotify = (self.statsfm.spotify_ids_of(primary) or [None])[0] \
+            if isinstance(primary, dict) else None
+        # Seed-primary tracks are the seed's own discography, not candidates.
+        if primary_name.casefold() == seed_name.casefold():
+            return None
+        if seed_spotify and primary_spotify == seed_spotify:
+            return None
+        sp_ids = self.statsfm.spotify_ids_of(tr)
+        sp_id = sp_ids[0] if sp_ids else None
+        album = (tr.get("albums") or [{}])[0]
+        track = Track(
+            id=sp_id or f"statsfm:{tr.get('id')}",
+            title=tr.get("name", ""),
+            artist_ids=[primary_spotify or tied_spotify or f"statsfm:{match['id']}"],
+            artist_names=[a.get("name", "") for a in artists],
+            statsfm_id=tr.get("id"),
+            link_kind="track" if sp_id else "search_fallback",
+            album_name=album.get("name", ""),
+            duration_ms=int(tr.get("durationMs") or 0),
+            isrc=tr.get("isrc") or "",
+            popularity=tr.get("spotifyPopularity"),
+            image_url=album.get("image", ""),
+            spotify_url=(f"https://open.spotify.com/track/{sp_id}" if sp_id else
+                         "https://open.spotify.com/search/" +
+                         urllib.parse.quote(f"{tr.get('name', '')} {primary_name}")),
+        )
+        ties = list(entry["ties"])
+        if any(a.get("name", "").casefold() == seed_name.casefold() for a in artists[1:]):
+            ties.append(TieFact(person_id=f"artist:{seed_spotify}" if seed_spotify
+                                else "name:" + seed_name.casefold(),
+                                person_name=seed_name, roles=["featured artist"],
+                                link_types=["featured"],
+                                via=f"{seed_name} is a featured artist on this track"))
+        return Candidate(track=track, ties=ties)
+
+    # -- both stages ---------------------------------------------------
+    def build(self, bundle: dict) -> Pool:
+        return self.pool_from(self.gather(bundle))

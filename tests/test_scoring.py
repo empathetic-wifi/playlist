@@ -59,5 +59,7 @@ def test_partial_failure_tolerated():
         tr = Track(id=name, title=name, artist_ids=["a1"], artist_names=["A1"])
         tracks.append(Candidate(track=tr, ties=[]))
     pool = Pool(seed_artist_id="s", seed_artist_name="Seed", candidates=tracks)
-    scored, failed = Scorer(FlakyJev(), CFG).score_pool(pool)
+    scored, failed, stats = Scorer(FlakyJev(), CFG).score_pool(pool)
     assert len(scored) == 1 and failed == 1
+    assert stats["tracks_scored"] == 1 and stats["tracks_failed"] == 1
+    assert stats["model"] == CFG["jev"]["model"]

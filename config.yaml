@@ -1,14 +1,7 @@
-# playlist — fixed values for the universe builder.
+# playlist — fixed values for the imsoniche list-mode backend.
 # Every tunable lives here, in the repo, never in a database.
 # Values marked TUNABLE are placeholder-but-sensible starting points;
 # changing them is a config diff, not a code change.
-
-spotify:
-  # The imsoniche app's client ID. This is a PUBLIC value, not a
-  # secret: it appears in every OAuth authorize URL. Only the client
-  # secret and the operator refresh token live in Secrets Manager
-  # (playlist/spotify-client-secret, playlist/spotify-refresh-token).
-  client_id: "8c86a2598d894f1b8387413d6f22dfb4"
 
 api:
   # The single origin allowed to call the API from a browser: the
@@ -21,27 +14,16 @@ api:
   # fails if they drift apart.
   cors_allow_origin: "https://playlist.empatheticwifi.com"
 
-playlist:
-  size: 100                      # scored tracks in the output (seed discography is appended after)
-  # Brand: imsoniche (imsoniche.com). Artist name is lowercased in code.
-  # No emoji in the name — just "<artist> is so niche".
-  name_template: "{artist} is so niche"
-  # Description is editorial, not informational: one fun line pointing
-  # at the site. Spotify caps playlist descriptions at 300 characters;
-  # the rendered description is truncated to that limit in code.
-  description_template: "make yours at imsoniche.com 🎧"
+list:
+  size: 20                       # tracks in the delivered list
 
 search:
   default_limit: 10              # picker candidates returned when the caller doesn't specify a limit
-  max_limit: 10                  # Personal-tier Spotify apps cap search at 10 results per request
-                                 # (Dec 2026 tier rules); requested limits are clamped to this
 
-output:
-  public: true                   # finished playlists are public
-  collaborative: false           # and non-collaborative, under the operator account
-  include_explicit: true         # explicit tracks are included, unfiltered
-  skip_unplayable: true          # unplayable / greyed-out tracks are skipped at creation
-  cover_image: null              # v1: no custom cover; Spotify's default album mosaic
+build:
+  candidate_artists_cap: 10      # tied artists whose tracks enter the pool
+  tracks_per_artist: 10          # stats.fm top tracks per tied artist
+  seed_recordings_limit: 100     # MusicBrainz recordings scanned for ties
 
 jev:
   # Pinned model: jev-1.16.0 is TypeSafe's first LTSafe release
@@ -64,19 +46,14 @@ scoring:
 popularity:
   # Popularity is math, not judgment: 0-100 popularity for the track
   # and its primary artist, plus the artist's follower count, combine
-  # into a novelty penalty in [0, max_penalty]. Each field resolves
-  # Spotify -> Deezer (the Personal-tier Spotify app returns none of
-  # them); see playlist/graph/popularity_provider.py.
+  # into a novelty penalty in [0, max_penalty]. Each field comes from
+  # stats.fm (which carries Spotify's numbers); a field stats.fm did
+  # not supply is missing and neutral — see
+  # playlist/graph/popularity_provider.py.
   track_popularity_weight: 0.5   # TUNABLE
   artist_popularity_weight: 0.3  # TUNABLE
   followers_weight: 0.2          # TUNABLE
   followers_log10_ref: 7.0       # TUNABLE: log10(followers) at which the follower term saturates (10M followers)
-  deezer_followers_log10_ref: 6.5  # TUNABLE: same saturation point on Deezer's nb_fan scale, used
-                                 # only when the follower count came from Deezer (the Personal-tier
-                                 # Spotify app returns no followers). Deezer fan counts run roughly
-                                 # an order of magnitude below Spotify followers for comparable
-                                 # artists, so saturation starts at ~3.2M fans. Starting value —
-                                 # recalibrate from real pool data.
   max_penalty: 0.7               # TUNABLE: a maximally popular track keeps at least 30% of its base score
 
 significance:
@@ -97,21 +74,8 @@ selection:
 sources:
   musicbrainz:
     rate_limit_per_sec: 1.0      # MusicBrainz etiquette: max 1 req/s
-    user_agent: "playlist/0.1.0 ( universe builder )"
-  deezer:
-    rate_limit_per_sec: 5.0
-  discogs:
-    rate_limit_per_min: 60       # authenticated Discogs limit
-  spotify:
-    page_size: 50
+    user_agent: "imsoniche/0.1 ( list-mode backend )"
   wikidata:
     rate_limit_per_sec: 2.0
-
-cache:
-  ttl_hours: 168                 # candidate-pool cache TTL (7 days)
-  local_dir: "pool-cache"        # local cache dir; in Lambda this is the S3 bucket key prefix "pools/"
-  registry_file: "registry.json" # LOCAL CLI ONLY: the local canonical-playlist registry file.
-                                 # Lambda no longer uses a single registry blob: it keeps one
-                                 # record per artist at registry/<artist_id>.json plus one run
-                                 # record per run at runs/<artist_id>/<timestamp>.json in the
-                                 # pool bucket (see playlist/runs.py).
+  statsfm:
+    max_workers: 8               # parallel top-track fetches (stats.fm publishes no pacing rule)

@@ -85,11 +85,13 @@ class MusicBrainzClient:
     def artist_with_relations(self, mbid: str) -> dict:
         return self.artist_full(mbid)
 
-    def artist_recordings(self, mbid: str, limit: int = 100) -> list[dict]:
+    def artist_recordings(self, mbid: str, limit: int = 100,
+                          max_items: int | None = None) -> list[dict]:
         """Recordings credited to the artist, browsed at the full
         limit=100 page size, with artist credits and recording /
         work / artist relationships (samples, covers, remixes,
-        credits)."""
+        credits). max_items stops paging early (the tie collection
+        scans a bounded slice of a prolific artist's recordings)."""
         out, offset = [], 0
         while True:
             res = self._get("/recording", {"artist": mbid, "inc": RECORDINGS_INC,
@@ -99,6 +101,8 @@ class MusicBrainzClient:
             offset += len(batch)
             if offset >= res.get("recording-count", 0) or not batch:
                 return out
+            if max_items is not None and len(out) >= max_items:
+                return out[:max_items]
 
     def release_with_credits(self, mbid: str) -> dict:
         """A release with per-track artist credits and release-level
