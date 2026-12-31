@@ -108,11 +108,21 @@ def block_questions(block: list[Candidate]) -> dict:
 
 
 class Scorer:
-    def __init__(self, jev: JevClient, cfg: dict):
+    def __init__(self, jev: JevClient, cfg: dict, on_track=None):
         self.jev = jev
         self.cfg = cfg
         self.jev_calls = 0     # ask() calls made by the latest score_pool
         self.jev_batches = 0   # block calls among them
+        # Optional per-track observer, called as each track's
+        # scoring settles (from the scoring worker threads):
+        # on_track(candidate, ScoredTrack | None) — None is a track
+        # whose Jev scoring failed. The worker feeds its job-record
+        # event log from it; scoring itself ignores the return.
+        self.on_track = on_track
+
+    def _notify(self, cand: Candidate, scored) -> None:
+        if self.on_track is not None:
+            self.on_track(cand, scored)
 
     def _finalize(self, pool: Pool, cand: Candidate, a: dict) -> ScoredTrack:
         """The per-track math, shared by the single-track and batched
@@ -169,6 +179,8 @@ class Scorer:
                 out.append(self.score_one(pool, cand))
             except JevError:
                 out.append(None)
+        for cand, res in zip(block, out):
+            self._notify(cand, res)
         return out
 
     def score_pool(self, pool: Pool) -> tuple[list[ScoredTrack], int, dict]:
@@ -186,9 +198,11 @@ class Scorer:
         if batch_size <= 1:
             def run(cand: Candidate):
                 try:
-                    return self.score_one(pool, cand)
+                    res = self.score_one(pool, cand)
                 except JevError:
-                    return None
+                    res = None
+                self._notify(cand, res)
+                return res
 
             with ThreadPoolExecutor(max_workers=workers) as ex:
                 results: list = list(ex.map(run, pool.candidates))

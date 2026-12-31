@@ -7,7 +7,7 @@ Layout: one record per job, keyed by the job's UUID:
   jobs/<job_id>.json
       {job_id, status, stage, stage_timings, stage_stats, model,
        seed, started_at, updated_at, warnings, pool_size, tracks,
-       error}
+       error, log}
 
 A record is created by the request path with status "queued" and
 rewritten in place as the build moves through its stages:
@@ -21,6 +21,13 @@ batches and tracks scored/failed for the scoring stage) and the
 scoring stage carries the Jev model name. The record is the raw
 material for the build's progress display: the frontend polls it
 and shows the current stage plus the completed stages' times.
+
+log is the build's rolling event log: short lines the worker emits
+from state it already computes as the build runs (recordings
+inspected, ties added with their evidence, per-artist pool counts,
+per-track scores), capped at the most recent lines (see
+playlist.worker). The frontend renders the last few as a terminal-
+style feed under the stage label.
 
 Job records are build state only. The bucket lifecycle expires
 them after a day; nothing in a record is kept for sharing — the
@@ -67,6 +74,7 @@ def new_job(job_id: str, bundle: dict) -> tuple[str, dict]:
         "pool_size": None,
         "tracks": None,
         "error": None,
+        "log": [],
     }
     return job_key(job_id), record
 
@@ -175,6 +183,7 @@ def job_payload(record: dict) -> dict:
         "model": record.get("model"),
         "seed": record.get("seed"),
         "warnings": record.get("warnings", []),
+        "log": record.get("log", []),
         "updated_at": record.get("updated_at"),
     }
     if record.get("status") == "done":
