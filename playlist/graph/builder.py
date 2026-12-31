@@ -78,15 +78,24 @@ class Gathered:
 
 
 class GraphBuilder:
-    def __init__(self, statsfm, musicbrainz, wikidata, cfg: dict | None = None):
+    def __init__(self, statsfm, musicbrainz, wikidata, cfg: dict | None = None,
+                 log=None):
         self.statsfm = statsfm
         self.musicbrainz = musicbrainz
         self.wikidata = wikidata
         self.cfg = cfg or {}
+        # Optional event-log sink (the worker's job-record log):
+        # a one-string callable, fed from state the build already
+        # computes. None (CLI, tests) means no lines are emitted.
+        self._log = log
         bcfg = self.cfg.get("build", {})
         self.candidate_artists_cap = int(bcfg.get("candidate_artists_cap", 10))
         self.tracks_per_artist = int(bcfg.get("tracks_per_artist", 10))
         self.seed_recordings_limit = int(bcfg.get("seed_recordings_limit", 100))
+
+    def _emit(self, line: str) -> None:
+        if self._log is not None:
+            self._log(line)
 
     # -- stage 1: gather ---------------------------------------------
     def _seed_statsfm(self, seed_name: str, seed_spotify: str | None):
@@ -148,9 +157,11 @@ class GraphBuilder:
         # off before reading either.
         ranked = sorted(raw.values(), key=lambda t: -t["strength"])
         used = ranked[: self.candidate_artists_cap]
+        self._emit(f"keeping top {len(used)} ties")
         mbids = [t["mbid"] for t in used if t.get("mbid")]
         walked = identity.crosswalk(mbids, self.wikidata, self.musicbrainz,
                                     warnings) if mbids else {}
+        self._emit(f"crosswalked {len(walked)} artists")
         for entry in ranked:
             w = walked.get(entry.get("mbid") or "", {})
             entry["spotify_id"] = w.get("spotify_id")
@@ -171,11 +182,17 @@ class GraphBuilder:
                     or name.casefold() == seed_name.casefold():
                 return
             key = mbid or ("name:" + name.casefold())
+            is_new = key not in tied
             slot = tied.setdefault(key, {"mbid": mbid or "", "name": name,
                                          "strength": 0, "raw_links": []})
             slot["raw_links"].append({"person_name": name, "role": role,
                                       "via": via, "link_type": link_type})
             slot["strength"] += 1
+            if is_new:
+                # A tie is logged once, when it is first discovered,
+                # with the evidence that found it; later links for
+                # the same person only add strength.
+                self._emit(f"tie added: {name} — {via or role}")
 
         mb = self.musicbrainz
         # Artist-level relations: memberships + collaborations.
@@ -220,6 +237,11 @@ class GraphBuilder:
             recordings = []
         for rec in recordings:
             title = rec.get("title", "")
+            credit = "".join(
+                ((c.get("artist") or {}).get("name") or c.get("name", ""))
+                + (c.get("joinphrase") or "")
+                for c in rec.get("artist-credit") or []).strip()
+            self._emit(f"inspecting '{title}' — {credit or seed_name}")
             for rel in rec.get("relations", []):
                 target = rel.get("target-type")
                 rtype = (rel.get("type") or "").casefold()
@@ -290,6 +312,9 @@ class GraphBuilder:
                     artist_records[match["id"]] = record
         top = self.statsfm.top_tracks_parallel(
             [m["id"] for _e, m, _v in resolved], limit=self.tracks_per_artist)
+        for entry, match, _v in resolved:
+            self._emit(f"{len(top.get(match['id'], []))} tracks · "
+                       f"{entry['name']}")
 
         candidates: list[Candidate] = []
         for entry, match, verified in resolved:
@@ -310,6 +335,7 @@ class GraphBuilder:
             if any(is_duplicate(c.track, d.track) for d in deduped):
                 continue
             deduped.append(c)
+        self._emit(f"pool: {len(deduped)} tracks")
         for c in deduped:
             pop.note_track_popularity(c.track, counts)
         return Pool(seed_artist_id=seed_spotify or "",
