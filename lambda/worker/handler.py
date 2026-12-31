@@ -1,8 +1,9 @@
 """The list-mode worker Lambda: one function behind the whole API.
 
   GET  /search?q=<name>     -> {"candidates": [...]} — Wikidata
-                               music-entity candidates; non-artists
-                               and unknown names return an empty
+                               candidates carrying a music-source
+                               ID (MusicBrainz or Spotify artist);
+                               names with none return an empty
                                list, by design. The visitor picks
                                one. The pick is the identity
                                decision: nothing downstream re-picks.

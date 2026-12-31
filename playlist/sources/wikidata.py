@@ -67,26 +67,18 @@ def _year(value: Any) -> int | None:
 def parse_identity(entity: dict) -> dict:
     """The identity claims of one Wikidata entity, projected to
     plain values: Spotify artist IDs (P1902), MusicBrainz ID (P434),
-    birth/death years, group memberships (P463), instance-of types
-    (P31) and occupations (P106) — the last two are what the
-    /search music-entity filter reads."""
+    birth/death years, group memberships (P463)."""
     mbids = [v for v in _claim_values(entity, "P434") if isinstance(v, str)]
     born = _claim_values(entity, "P569")
     died = _claim_values(entity, "P570")
-
-    def item_ids(prop: str) -> list[str]:
-        return [v.get("id") for v in _claim_values(entity, prop)
-                if isinstance(v, dict) and v.get("id")]
-
     return {
         "spotify_artist_ids": [v for v in _claim_values(entity, "P1902")
                                if isinstance(v, str)],
         "mbid": mbids[0] if mbids else None,
         "born": _year(born[0]) if born else None,
         "died": _year(died[0]) if died else None,
-        "member_of": item_ids("P463"),
-        "instance_of": item_ids("P31"),
-        "occupations": item_ids("P106"),
+        "member_of": [v.get("id") for v in _claim_values(entity, "P463")
+                      if isinstance(v, dict) and v.get("id")],
     }
 
 

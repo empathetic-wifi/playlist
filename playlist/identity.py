@@ -14,8 +14,8 @@ user picks. disambiguate() applies the same evidence mechanically
 (batch tooling, tests) with its rationale recorded.
 
 /search runs the Wikidata-only search (search_candidates_wikidata),
-filtered to music entities. The merged search is the direct entry
-point for the CLI and bundle resolution.
+which keeps only candidates carrying a music-source ID. The merged
+search is the direct entry point for the CLI and bundle resolution.
 """
 from __future__ import annotations
 
@@ -174,93 +174,24 @@ def search_candidates(name: str, wikidata, musicbrainz,
     return merge_candidates(wd_hits, wd_entities, mb_artists, mb_spotify)
 
 
-# The /search music-entity filter's QID sets (labels verified
-# against Wikidata when the sets were written, Dec 31, 2026).
-# P31 types that make an entity a music GROUP:
-MUSIC_GROUP_TYPES = {
-    "Q215380",   # musical group
-    "Q2088357",  # musical ensemble
-    "Q9212979",  # musical duo
-    "Q641066",   # girl group
-    "Q216337",   # boy band
-    "Q215048",   # supergroup
-    "Q42998",    # orchestra
-    "Q131186",   # choir
-    "Q120544",   # vocal group
-    "Q207378",   # big band
-    "Q207338",   # string quartet
-    "Q5741069",  # rock band
-}
-# P106 occupations that make an entity a music ARTIST:
-MUSIC_OCCUPATIONS = {
-    "Q177220",    # singer
-    "Q639669",    # musician
-    "Q2252262",   # rapper
-    "Q488205",    # singer-songwriter
-    "Q753110",    # songwriter
-    "Q36834",     # composer
-    "Q183945",    # record producer
-    "Q130857",    # disc jockey
-    "Q158852",    # conductor
-    "Q806349",    # bandleader
-    "Q855091",    # guitarist
-    "Q486748",    # pianist
-    "Q386854",    # drummer
-    "Q1259917",   # violinist
-    "Q584301",    # bassist
-    "Q1214796",   # double-bassist
-    "Q12800682",  # saxophonist
-    "Q13219637",  # cellist
-    "Q12377274",  # trumpeter
-    "Q1327329",   # multi-instrumentalist
-    "Q1075651",   # keyboardist
-    "Q12902372",  # flautist
-    "Q118397797", # flutist
-    "Q2643890",   # vocalist
-    "Q2865819",   # opera singer
-    "Q1643514",   # music arranger
-    "Q1415090",   # film score composer
-    "Q59958430",  # beatboxer
-    "Q18277803",  # turntabler
-    "Q100493654", # hip-hop musician
-}
-
-
-def _is_music_entity(entity: dict) -> bool:
-    """Is this Wikidata entity identifiably a music artist or
-    group? Evidence, any one of: a MusicBrainz ID (P434) or
-    Spotify artist ID (P1902) — the ID itself is the attestation;
-    a group instance-of (P31); a music occupation (P106); or a
-    band membership (P463) on a person (P31 human) — P463 alone
-    is not enough, because on a company it records organisation
-    membership, not band membership (the Chanel fashion house
-    carries one)."""
-    ident = parse_identity(entity)
-    if ident["mbid"] or ident["spotify_artist_ids"]:
-        return True
-    if MUSIC_GROUP_TYPES.intersection(ident["instance_of"]):
-        return True
-    if MUSIC_OCCUPATIONS.intersection(ident["occupations"]):
-        return True
-    return "Q5" in ident["instance_of"] and bool(ident["member_of"])
-
-
 def search_candidates_wikidata(name: str, wikidata,
                                limit: int = 10) -> list[Candidate]:
     """/search's candidate list: Wikidata name hits merged with
     their identity claims (description, life dates, P434 MBID,
-    P1902 Spotify ID), FILTERED to music entities
-    (_is_music_entity). No MusicBrainz calls at all — two
-    Wikidata calls total. Non-artists and unknown names return
-    an empty list, by design: the picker is for artists, and a
-    list of namesakes helps nobody pick one. Candidates carry
-    no MusicBrainz `type` and no search score; the picker
-    renders name, description and dates, which all come from
-    Wikidata."""
+    P1902 Spotify ID), keeping only the candidates that carry a
+    music-source ID — an MBID or a Spotify artist ID. No
+    MusicBrainz calls at all: two Wikidata calls total.
+
+    The ID is the whole test. A candidate Wikidata cannot tie to
+    a music database is not a candidate, however musical its
+    description reads; an unknown or non-artist name returns an
+    empty list, which is correct behaviour, not a failure state.
+    Candidates carry no MusicBrainz `type` and no search score;
+    the picker renders name, description and dates, which all
+    come from Wikidata."""
     wd_hits, wd_entities = _wikidata_side(name, wikidata, limit)
-    wd_hits = [h for h in wd_hits
-               if _is_music_entity(wd_entities.get(h.get("id"), {}))]
-    return merge_candidates(wd_hits, wd_entities, [], {})
+    cands = merge_candidates(wd_hits, wd_entities, [], {})
+    return [c for c in cands if c.mbid or c.spotify_id]
 
 
 def disambiguate(candidates: list[Candidate],

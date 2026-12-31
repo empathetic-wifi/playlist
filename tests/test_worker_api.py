@@ -37,12 +37,15 @@ class DictStore(_BaseStore):
 class FakeWikidata:
     def search_entities(self, name, limit=10):
         return [{"id": "Q56733980", "label": "Steve Lacy",
-                 "description": "American singer, musician and record producer"}]
+                 "description": "American singer, musician and record producer"},
+                {"id": "Q99999999", "label": "Steve Lacy",
+                 "description": "American college sports coach"}]
 
     def get_entities(self, qids):
         return {"Q56733980": {"claims": {
-            "P1902": [{"mainsnak": {"datavalue": {"value": "57vWImR43h4CaDao012Ofp"}}}],
-            "P434": [{"mainsnak": {"datavalue": {"value": "b29020d6-5dbf-4c99-b16f-c009f8a712ff"}}}]}}}
+                    "P1902": [{"mainsnak": {"datavalue": {"value": "57vWImR43h4CaDao012Ofp"}}}],
+                    "P434": [{"mainsnak": {"datavalue": {"value": "b29020d6-5dbf-4c99-b16f-c009f8a712ff"}}}]}},
+                "Q99999999": {"claims": {}}}
 
 
 class FakeMusicBrainz:
@@ -84,8 +87,10 @@ def test_search_returns_candidates_with_cors(monkeypatch):
     assert res["statusCode"] == 200
     assert res["headers"]["Access-Control-Allow-Origin"] == ORIGIN
     body = json.loads(res["body"])
+    # Exactly the ID-carrying subset: the coach namesake carries
+    # no music-source ID and is not a candidate.
+    assert [c["qid"] for c in body["candidates"]] == ["Q56733980"]
     assert body["candidates"][0]["spotify_id"] == "57vWImR43h4CaDao012Ofp"
-    assert body["candidates"][0]["qid"] == "Q56733980"
 
 
 def test_search_requires_q(monkeypatch):

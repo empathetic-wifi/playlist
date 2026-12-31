@@ -3,7 +3,8 @@
   search   Artist picker candidates for a name: the full merged
            Wikidata + MusicBrainz search, never top-1. (The
            GET /search endpoint runs the Wikidata-only search,
-           filtered to music entities; the CLI prints the merged
+           keeping only candidates that carry a music-source ID;
+           the CLI prints the merged
            list because its cross-source evidence is what the
            build command disambiguates on.)
   build    Full live list build for a name: the merged candidates

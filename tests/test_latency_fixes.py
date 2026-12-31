@@ -1,6 +1,6 @@
 """Latency fixes (Dec 31, 2026): crosswalk-after-cap, the
 Wikidata Retry-After cap, right-sized MusicBrainz retry profiles,
-and the /search music-entity filter. Fakes only, no network."""
+and the /search ID filter. Fakes only, no network."""
 import playlist.sources.musicbrainz as mb_mod
 import playlist.sources.wikidata as wd_mod
 from playlist.graph.builder import GraphBuilder
@@ -178,7 +178,8 @@ def test_mb_light_profile_two_attempts_short_sleep(monkeypatch):
 
 
 # ------------------------------------------------------------------
-# 3. /search music-entity filter
+# 3. /search ID filter: a candidate survives on a music-source ID
+# (P434 MBID or P1902 Spotify artist ID) or not at all.
 # ------------------------------------------------------------------
 
 MODERN = {"qid": "Q56733980", "mbid": "b29020d6-5dbf-4c99-b16f-c009f8a712ff",
@@ -187,23 +188,12 @@ JAZZ = {"qid": "Q504641", "mbid": "ca9766a0-1c30-43e6-a213-bac1334efc4a",
         "spotify": "1BEsuwAkTQMG50TeHB5qny"}
 
 
-def _item_claims(qids):
-    return [{"mainsnak": {"datavalue": {"value": {"id": q}}}}
-            for q in qids]
-
-
 def _entity(ids: dict) -> dict:
     claims = {}
     if ids.get("spotify"):
         claims["P1902"] = [{"mainsnak": {"datavalue": {"value": ids["spotify"]}}}]
     if ids.get("mbid"):
         claims["P434"] = [{"mainsnak": {"datavalue": {"value": ids["mbid"]}}}]
-    if ids.get("instance_of"):
-        claims["P31"] = _item_claims(ids["instance_of"])
-    if ids.get("occupations"):
-        claims["P106"] = _item_claims(ids["occupations"])
-    if ids.get("member_of"):
-        claims["P463"] = _item_claims(ids["member_of"])
     return {"claims": claims}
 
 
@@ -226,11 +216,15 @@ class _ExplodingMusicBrainz:
         raise AssertionError("MusicBrainz must not be called")
 
 
-def test_search_filter_denzel_shape():
+def test_search_id_filter_denzel_shape():
     # Sam's live screenshot: the unfiltered Wikidata list for
     # "denzel" led with the name itself, an actor and athletes;
-    # the rapper was fifth. Only the music entities survive,
-    # in their original order.
+    # the rapper was fifth. Only the ID-carrying candidates
+    # survive, in their original order: Washington carries a
+    # MusicBrainz ID (P434 attests him, whatever his day job),
+    # Curry a Spotify ID. The producer drops — his description
+    # reads as musical as anyone's, but no music database
+    # attests him, so he is not a candidate.
     hits = [
         {"id": "Qd1", "label": "Denzel", "description": "male given name"},
         {"id": "Qd2", "label": "Denzel", "description": "family name"},
@@ -247,24 +241,26 @@ def test_search_filter_denzel_shape():
          "description": "American basketball player (b. 1998)"},
     ]
     entities = {
-        "Qd1": _entity({"instance_of": ["Q202444"]}),    # male given name
-        "Qd2": _entity({"instance_of": ["Q101352"]}),    # family name
-        "Qd3": _entity({"occupations": ["Q33999"]}),     # actor
-        "Qd4": _entity({"occupations": ["Q937857"]}),    # football player
-        "Qd5": _entity({"spotify": "sp-curry"}),         # P1902 attests
-        "Qd6": _entity({"occupations": ["Q183945"]}),    # record producer
+        "Qd1": _entity({}),
+        "Qd2": _entity({}),
+        "Qd3": _entity({"mbid": "mb-washington"}),   # P434 attests
+        "Qd4": _entity({}),
+        "Qd5": _entity({"spotify": "sp-curry"}),     # P1902 attests
+        "Qd6": _entity({}),                          # no IDs: drops
         "Qd7": _entity({}),
-        "Qd8": _entity({"occupations": ["Q3665646"]}),   # basketball player
+        "Qd8": _entity({}),
     }
     cands = search_candidates_wikidata("denzel",
                                        _SearchWikidata(hits, entities))
-    assert [c.name for c in cands] == ["Denzel Curry", "Denzel Baptiste"]
-    assert cands[0].spotify_id == "sp-curry"
+    assert [c.name for c in cands] == ["Denzel Washington", "Denzel Curry"]
+    assert cands[0].mbid == "mb-washington"
+    assert cands[1].spotify_id == "sp-curry"
 
 
-def test_search_filter_chanel_shape():
+def test_search_id_filter_chanel_shape():
     # The other screenshot: a fashion house, name entries and a
-    # 1910 badminton player around the one singer.
+    # 1910 badminton player around the one singer. Only the
+    # singer carries a music-source ID.
     hits = [
         {"id": "Qc1", "label": "Chanel",
          "description": "French fashion house"},
@@ -277,14 +273,11 @@ def test_search_filter_chanel_shape():
          "description": "badminton player (b. 1910)"},
     ]
     entities = {
-        # The fashion house carries a P463 (organisation
-        # membership) — that must not make it a music entity.
-        "Qc1": _entity({"instance_of": ["Q4830453"],
-                        "member_of": ["Q29016640"]}),
-        "Qc2": _entity({"instance_of": ["Q202444"]}),
+        "Qc1": _entity({}),
+        "Qc2": _entity({}),
         "Qc3": _entity({"spotify": "sp-terrero"}),
-        "Qc4": _entity({"instance_of": ["Q101352"]}),
-        "Qc5": _entity({"occupations": ["Q3665646"]}),   # athlete, non-music
+        "Qc4": _entity({}),
+        "Qc5": _entity({}),
     }
     cands = search_candidates_wikidata("chanel",
                                        _SearchWikidata(hits, entities))
@@ -292,19 +285,39 @@ def test_search_filter_chanel_shape():
     assert cands[0].spotify_id == "sp-terrero"
 
 
-def test_search_filter_nonsense_returns_empty():
-    # No music signals anywhere: an empty list, by design — not
-    # the unfiltered list, not an error.
+def test_search_id_filter_nonsense_returns_empty():
+    # No IDs anywhere: an empty list, by design — not the
+    # unfiltered list, not an error.
     hits = [
         {"id": "Qn1", "label": "Zqxwy", "description": "family name"},
         {"id": "Qn2", "label": "Zqxwy", "description": "village"},
     ]
     entities = {
-        "Qn1": _entity({"instance_of": ["Q101352"]}),
-        "Qn2": _entity({"instance_of": ["Q532"]}),       # village
+        "Qn1": _entity({}),
+        "Qn2": _entity({}),
     }
     assert search_candidates_wikidata(
         "zqxwy", _SearchWikidata(hits, entities)) == []
+
+
+def test_search_idless_music_descriptions_drop():
+    # Descriptions that read as pure music — a band, its member —
+    # still drop without an ID. The description is never the test.
+    hits = [
+        {"id": "Qband", "label": "The Examples",
+         "description": "American rock band"},
+        {"id": "Qmember", "label": "Pat Example",
+         "description": "American musician"},
+        {"id": "Qother", "label": "Example",
+         "description": "software company"},
+    ]
+    entities = {
+        "Qband": _entity({}),
+        "Qmember": _entity({}),
+        "Qother": _entity({}),
+    }
+    assert search_candidates_wikidata(
+        "example", _SearchWikidata(hits, entities)) == []
 
 
 def _lacy_wikidata():
@@ -320,13 +333,13 @@ def _lacy_wikidata():
     ]
     entities = {
         JAZZ["qid"]: _entity(JAZZ), MODERN["qid"]: _entity(MODERN),
-        "Qthird": _entity({"occupations": ["Q1424105"]}),   # racing driver
-        "Qfourth": _entity({"occupations": ["Q937857"]}),   # football player
+        "Qthird": _entity({}),    # racing driver: no IDs
+        "Qfourth": _entity({}),   # football player: no IDs
     }
     return _SearchWikidata(hits, entities)
 
 
-def test_search_filter_both_steve_lacys_survive():
+def test_search_id_filter_both_steve_lacys_survive():
     cands = search_candidates_wikidata("Steve Lacy", _lacy_wikidata())
     assert [c.qid for c in cands] == [JAZZ["qid"], MODERN["qid"]]
     by_qid = {c.qid: c for c in cands}
@@ -334,28 +347,6 @@ def test_search_filter_both_steve_lacys_survive():
     assert modern.mbid == MODERN["mbid"] and modern.spotify_id == MODERN["spotify"]
     assert modern.sources == {"wikidata"} and modern.type == ""
     assert by_qid[JAZZ["qid"]].spotify_id == JAZZ["spotify"]
-
-
-def test_search_filter_band_and_member_survive():
-    # A group typed only by P31 (no IDs, no occupations), and a
-    # person whose only music signal is a band membership (P463).
-    hits = [
-        {"id": "Qband", "label": "The Examples",
-         "description": "American rock band"},
-        {"id": "Qmember", "label": "Pat Example",
-         "description": "American musician"},
-        {"id": "Qother", "label": "Example",
-         "description": "software company"},
-    ]
-    entities = {
-        "Qband": _entity({"instance_of": ["Q215380"]}),   # musical group
-        "Qmember": _entity({"instance_of": ["Q5"],        # human
-                            "member_of": ["Qband"]}),
-        "Qother": _entity({"instance_of": ["Q4830453"]}),
-    }
-    cands = search_candidates_wikidata("example",
-                                       _SearchWikidata(hits, entities))
-    assert [c.qid for c in cands] == ["Qband", "Qmember"]
 
 
 def test_search_pick_is_a_sufficient_bundle():

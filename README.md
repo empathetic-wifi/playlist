@@ -15,18 +15,21 @@ API integration anywhere in it.
 browser (imsoniche.com)          this repo
 ─────────────────────────        ────────────────────────────────
 GET  /search?q=            ──▶   one worker Lambda
-POST /lists  {picked           │  search: Wikidata music entities
-              candidate}       │  build:  identity → MusicBrainz
+POST /lists  {picked           │  search: Wikidata candidates
+              candidate}       │         carrying a music ID
+                               │  build:  identity → MusicBrainz
 GET  /lists/{job_id}  ◀──      │         ties → stats.fm tracks
   (polled every 500 ms)        │         → Jev scoring → top 20
                                └  job records in S3 (expire in 1 day)
 ```
 
-- **Search** returns Wikidata music-entity candidates: the list
-  (name, description, life dates, and the source IDs Wikidata
-  carries) comes from two Wikidata calls and is filtered to
-  entities identifiably music artists or groups — non-artists
-  and unknown names return an empty list, by design.
+- **Search** returns Wikidata candidates that carry a
+  music-source ID — a MusicBrainz ID (P434) or a Spotify artist
+  ID (P1902) from the entity batch behind the name hits. That ID
+  is the whole test: a candidate Wikidata cannot tie to a music
+  database is not a candidate, and an unknown or non-artist name
+  returns an empty list, which is correct behaviour, not a
+  failure state.
   Candidates are never auto-picked: same-name artists are the
   normal case (two Steve Lacys, both with Spotify IDs), so the
   visitor's pick is the identity decision, and the build request
