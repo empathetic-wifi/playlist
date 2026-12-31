@@ -7,12 +7,21 @@
                                list, by design. The visitor picks
                                one. The pick is the identity
                                decision: nothing downstream re-picks.
+  GET  /search/deezer?q=    -> {"candidates": [...]} — the Deezer
+                               discovery leg: name-matched,
+                               fan-deduped Deezer artists. A Deezer
+                               candidate is a name only; its
+                               identity is resolved at build time.
+                               A failed Deezer call returns an
+                               empty list (the client swallows it):
+                               the leg contributes what it has.
   POST /lists               -> 202 {"job_id": ...} — body is the
                                picked candidate bundle {qid, mbid,
-                               spotify_id, name}. Creates the job
-                               record (status queued) and starts
-                               the build by invoking this same
-                               function asynchronously.
+                               spotify_id, name} or a Deezer pick
+                               {name, deezer_id, nb_fan, nb_album}. Creates
+                               the job record (status queued) and
+                               starts the build by invoking this
+                               same function asynchronously.
   GET  /lists/{job_id}      -> the job payload: status, stage and
                                per-stage timings/stats while
                                building; the finished list when
@@ -49,10 +58,13 @@ def _store():
 
 
 def _source_clients(cfg):
+    from playlist.sources.deezer import DeezerClient
     from playlist.sources.musicbrainz import MusicBrainzClient
     from playlist.sources.statsfm import StatsFmClient
     from playlist.sources.wikidata import WikidataClient
     return {
+        "deezer": DeezerClient(
+            user_agent=cfg["sources"]["deezer"]["user_agent"]),
         "musicbrainz": MusicBrainzClient(
             user_agent=cfg["sources"]["musicbrainz"]["user_agent"],
             rate_limit_per_sec=float(cfg["sources"]["musicbrainz"]["rate_limit_per_sec"])),
@@ -108,6 +120,18 @@ def _search(event):
     return respond(200, {"candidates": [c.to_payload() for c in candidates]})
 
 
+def _search_deezer(event):
+    params = (event or {}).get("queryStringParameters") or {}
+    q = (params.get("q") or "").strip()
+    if not q:
+        return respond(400, {"error": "missing or empty 'q' query parameter"})
+    cfg = _config()
+    from playlist.identity import search_candidates_deezer
+    clients = _source_clients(cfg)
+    return respond(200, {"candidates": search_candidates_deezer(
+        q, clients["deezer"])})
+
+
 def _create_list(event):
     try:
         body = json.loads((event or {}).get("body") or "{}")
@@ -117,12 +141,17 @@ def _create_list(event):
         return respond(400, {"error": "request body must be a JSON object"})
     bundle = {"qid": body.get("qid"), "mbid": body.get("mbid"),
               "spotify_id": body.get("spotify_id"),
+              "deezer_id": body.get("deezer_id"),
+              "nb_fan": body.get("nb_fan"),
+              "nb_album": body.get("nb_album"),
               "name": (body.get("name") or "").strip()}
     if not bundle["name"] or not (bundle["qid"] or bundle["mbid"]
-                                  or bundle["spotify_id"]):
+                                  or bundle["spotify_id"]
+                                  or bundle["deezer_id"]):
         return respond(400, {"error": "a picked candidate is required: "
                                      "'name' plus at least one of "
-                                     "'qid', 'mbid', 'spotify_id'"})
+                                     "'qid', 'mbid', 'spotify_id', "
+                                     "'deezer_id'"})
     from playlist.runs import job_key, new_job
     job_id = uuid.uuid4().hex
     key, record = new_job(job_id, bundle)
@@ -167,6 +196,8 @@ def handler(event, context=None):
     method = (event.get("httpMethod") or http.get("method") or "").upper()
     path = event.get("path") or http.get("path") or event.get("resource") or ""
     try:
+        if method == "GET" and path.endswith("/search/deezer"):
+            return _search_deezer(event)
         if method == "GET" and path.endswith("/search"):
             return _search(event)
         if method == "POST" and path.endswith("/lists"):

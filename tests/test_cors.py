@@ -10,7 +10,7 @@ Two values must agree:
      (SAM cannot read the YAML, so the value is mirrored there).
 
 Never a wildcard. The rest of the test pins the template's shape:
-the three routes on one function, the job bucket's 1-day
+the four routes on one function, the job bucket's 1-day
 lifecycle, and the TypeSafe key arriving by SSM parameter
 reference only (the global /empwifi parameter).
 """
@@ -66,8 +66,8 @@ def test_template_routes_and_worker():
     assert fn["Handler"] == "lambda.worker.handler.handler"
     routes = {(e["Properties"]["Method"], e["Properties"]["Path"])
               for e in fn["Events"].values()}
-    assert routes == {("GET", "/search"), ("POST", "/lists"),
-                      ("GET", "/lists/{job_id}")}
+    assert routes == {("GET", "/search"), ("GET", "/search/deezer"),
+                      ("POST", "/lists"), ("GET", "/lists/{job_id}")}
     env = fn["Environment"]["Variables"]
     assert env["TYPESAFE_API_KEY_PARAM"] == "TypeSafeApiKeyParamName"
     assert env["JOB_BUCKET"] == "JobBucket"

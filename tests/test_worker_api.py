@@ -59,6 +59,16 @@ class FakeMusicBrainz:
             {"url": {"resource": "https://open.spotify.com/artist/57vWImR43h4CaDao012Ofp"}}]}
 
 
+class FakeDeezer:
+    def search_artists(self, name, limit=25):
+        return [{"id": 777, "name": "Steve Lacy", "nb_fan": 900000,
+                 "nb_album": 4},
+                {"id": 778, "name": "Tyler, The Creator",
+                 "nb_fan": 9000000, "nb_album": 9},
+                {"id": 779, "name": "Steve Lacy", "nb_fan": 25,
+                 "nb_album": 0}]
+
+
 def _wired(monkeypatch):
     handler = _load_handler()
     store = DictStore()
@@ -67,6 +77,7 @@ def _wired(monkeypatch):
     monkeypatch.setattr(handler, "_source_clients",
                         lambda cfg: {"wikidata": FakeWikidata(),
                                      "musicbrainz": FakeMusicBrainz(),
+                                     "deezer": FakeDeezer(),
                                      "statsfm": object()})
     monkeypatch.setattr(handler, "_invoke_self",
                         lambda job_id, bundle: invoked.append((job_id, bundle)))
@@ -98,6 +109,39 @@ def test_search_requires_q(monkeypatch):
     res = handler.handler(_api_event("GET", "/search", queryStringParameters={}))
     assert res["statusCode"] == 400
     assert res["headers"]["Access-Control-Allow-Origin"] == ORIGIN
+
+
+def test_search_deezer_returns_netted_candidates(monkeypatch):
+    handler, _store_, _inv = _wired(monkeypatch)
+    res = handler.handler(_api_event("GET", "/search/deezer",
+                                     queryStringParameters={"q": "Steve Lacy"}))
+    assert res["statusCode"] == 200
+    assert res["headers"]["Access-Control-Allow-Origin"] == ORIGIN
+    body = json.loads(res["body"])
+    # The filler (Tyler) is not a name match and the shell
+    # duplicate loses the fan dedup: exactly the artist remains,
+    # in the Deezer payload shape.
+    assert body["candidates"] == [{"name": "Steve Lacy", "deezer_id": 777,
+                                   "nb_fan": 900000, "nb_album": 4}]
+
+
+def test_search_deezer_requires_q(monkeypatch):
+    handler, _s, _i = _wired(monkeypatch)
+    res = handler.handler(_api_event("GET", "/search/deezer",
+                                     queryStringParameters={}))
+    assert res["statusCode"] == 400
+
+
+def test_create_list_accepts_deezer_bundle(monkeypatch):
+    handler, store, invoked = _wired(monkeypatch)
+    bundle = {"name": "Tenci", "deezer_id": 555, "nb_fan": 45000}
+    res = handler.handler(_api_event("POST", "/lists",
+                                     body=json.dumps(bundle)))
+    assert res["statusCode"] == 202
+    job_id = json.loads(res["body"])["job_id"]
+    assert invoked and invoked[0][1]["deezer_id"] == 555
+    assert invoked[0][1]["name"] == "Tenci"
+    assert store.read_job(f"jobs/{job_id}.json")["status"] == "queued"
 
 
 def test_create_list_202_creates_job_and_invokes(monkeypatch):

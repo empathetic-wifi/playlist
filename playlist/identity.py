@@ -13,15 +13,23 @@ The product flow shows the candidate list to the user and the
 user picks. disambiguate() applies the same evidence mechanically
 (batch tooling, tests) with its rationale recorded.
 
-/search runs the Wikidata-only search (search_candidates_wikidata),
-which keeps only candidates carrying a music-source ID. The merged
-search is the direct entry point for the CLI and bundle resolution.
+Search runs two racing legs: /search is the Wikidata-only search
+(search_candidates_wikidata — 50 name hits netted to the
+candidates carrying a music-source ID, capped at 10), and
+/search/deezer is the Deezer discovery leg
+(search_candidates_deezer — name-matched, fan-deduped names).
+The frontend merges what the legs return. The merged search
+(search_candidates) is the direct entry point for the CLI and for
+bundle resolution — including the name-only resolution of a
+Deezer pick at build time.
 """
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Callable
 
+from .jev_client import JevError
 from .sources.wikidata import parse_identity, spotify_ids_from_url_rels
 
 _MUSIC_WORDS = ("singer", "songwriter", "musician", "rapper", "producer",
@@ -62,6 +70,15 @@ def _year(date_str: str | None) -> int | None:
         return int(str(date_str).split("-")[0])
     except ValueError:
         return None
+
+
+def _normalize_name(name: str) -> str:
+    """A name folded for equality tests: case-folded, diacritics
+    stripped, whitespace collapsed. Survives 'Nilüfer Yanya' vs
+    'Nilufer Yanya' and stray spacing. Never used for display."""
+    folded = unicodedata.normalize("NFKD", name or "")
+    plain = "".join(ch for ch in folded if not unicodedata.combining(ch))
+    return " ".join(plain.casefold().split())
 
 
 def merge_candidates(wd_hits: list[dict], wd_entities: dict[str, dict],
@@ -175,7 +192,8 @@ def search_candidates(name: str, wikidata, musicbrainz,
 
 
 def search_candidates_wikidata(name: str, wikidata,
-                               limit: int = 10) -> list[Candidate]:
+                               limit: int = 10,
+                               fetch_limit: int = 50) -> list[Candidate]:
     """/search's candidate list: Wikidata name hits merged with
     their identity claims (description, life dates, P434 MBID,
     P1902 Spotify ID), keeping only the candidates that carry a
@@ -188,10 +206,73 @@ def search_candidates_wikidata(name: str, wikidata,
     empty list, which is correct behaviour, not a failure state.
     Candidates carry no MusicBrainz `type` and no search score;
     the picker renders name, description and dates, which all
-    come from Wikidata."""
-    wd_hits, wd_entities = _wikidata_side(name, wikidata, limit)
+    come from Wikidata.
+
+    The fetch is deepened to `fetch_limit` (50, the entity-batch
+    size) and the ID-carrying survivors capped at `limit` (10):
+    at a fetch depth of 10 the net typically held 0–3 artists,
+    because Wikidata ranks the name itself, places and
+    occupations above them — the artists are in the 50, with
+    their IDs."""
+    wd_hits, wd_entities = _wikidata_side(name, wikidata, fetch_limit)
     cands = merge_candidates(wd_hits, wd_entities, [], {})
-    return [c for c in cands if c.mbid or c.spotify_id]
+    return [c for c in cands if c.mbid or c.spotify_id][:limit]
+
+
+def _deezer_name_match(query: str, entry_name: str) -> bool:
+    """Does a Deezer entry's name match the query AS A NAME?
+    Deezer search appends similar-artist filler after the real
+    matches (Tyler, The Creator appears for 'steve lacy'); the
+    filler never matches the query as a name. On folded names
+    (see _normalize_name), an entry matches when its name equals
+    the query, starts with the query, or contains every query
+    token as a whole token or the prefix of one. The token
+    clauses keep fragments working: 'lil' keeps every Lil artist,
+    'hiatus' keeps Hiatus Kaiyote and The Hiatus, 'nilufer y'
+    keeps Nilüfer Yanya (the token 'y' prefixes 'yanya')."""
+    q = _normalize_name(query)
+    e = _normalize_name(entry_name)
+    if not q or not e:
+        return False
+    if e == q or e.startswith(q):
+        return True
+    e_tokens = e.split()
+    return all(any(tok.startswith(qt) for tok in e_tokens)
+               for qt in q.split())
+
+
+def search_candidates_deezer(name: str, deezer,
+                             limit: int = 10) -> list[dict]:
+    """/search/deezer's candidate list: one Deezer artist search
+    (25 results), netted three ways — entries whose name does not
+    match the query as a name are dropped (the similar-artist
+    filler tail), same-name entries collapse to the highest
+    nb_fan (Deezer lists shell duplicates of an artist next to
+    the real page; the fan counts separate them, first entry wins
+    a tie), and the survivors are capped at `limit` with Deezer's
+    order preserved (a survivor sits at its own position in
+    Deezer's list).
+
+    Payloads are plain dicts {name, deezer_id, nb_fan, nb_album}:
+    a Deezer candidate is a name and a fan count, nothing more.
+    No other source recognises its ID, so identity resolution
+    happens at choice time in the build (resolve_bundle)."""
+    raw = deezer.search_artists(name, limit=25)
+    winners: dict[str, tuple[int, dict]] = {}
+    for idx, a in enumerate(raw):
+        entry_name = a.get("name") or ""
+        if not _deezer_name_match(name, entry_name):
+            continue
+        key = _normalize_name(entry_name)
+        prev = winners.get(key)
+        if prev is None or int(a.get("nb_fan") or 0) > int(prev[1].get("nb_fan") or 0):
+            winners[key] = (idx, a)
+    survivors = [a for _idx, a in sorted(winners.values(),
+                                         key=lambda t: t[0])]
+    return [{"name": a.get("name") or "", "deezer_id": a.get("id"),
+             "nb_fan": int(a.get("nb_fan") or 0),
+             "nb_album": int(a.get("nb_album") or 0)}
+            for a in survivors[:limit]]
 
 
 def disambiguate(candidates: list[Candidate],
@@ -237,14 +318,138 @@ def disambiguate(candidates: list[Candidate],
     return chosen, rationale
 
 
-def resolve_bundle(picked: dict, wikidata, musicbrainz) -> dict:
+def _pick_stats(picked: dict) -> str:
+    """The pick-side catalogue evidence, in words: a Deezer pick
+    carries the entry's fan and album counts, and Jev judges
+    scale from them, so they are stated approximately. Empty
+    when the pick carried neither."""
+    parts = []
+    if picked.get("nb_fan") is not None:
+        parts.append(f"roughly {int(picked['nb_fan']):,} fans")
+    if picked.get("nb_album") is not None:
+        parts.append(f"roughly {int(picked['nb_album']):,} albums")
+    return " and ".join(parts)
+
+
+def _candidate_evidence(c: Candidate) -> str:
+    """One merged candidate as a judge would need it: the facts
+    the candidate already carries — description/disambiguation,
+    MusicBrainz type, life years, attesting sources. Nothing is
+    fetched or invented for the judging."""
+    bits = [f'"{c.name}"']
+    if c.description:
+        bits.append(f"— {c.description}")
+    facts = []
+    if c.type:
+        facts.append(f"type: {c.type}")
+    if c.born is not None:
+        facts.append(f"born {c.born}")
+    if c.died is not None:
+        facts.append(f"died {c.died}")
+    if c.sources:
+        facts.append("attested by " + " and ".join(sorted(c.sources)))
+    if facts:
+        bits.append("(" + "; ".join(facts) + ")")
+    return " ".join(bits)
+
+
+def _judge_same_name(picked: dict, matches: list[Candidate], jev) -> Candidate:
+    """Jev picks between same-name candidates for a name-only
+    (Deezer) pick: one Noul question per candidate, scored
+    independently in a single call, against the pick's catalogue
+    stats (the entry's fan/album counts are the only evidence
+    that separates two artists of one name — the higher-fan
+    Deezer entry is usually the act with the deeper catalogue
+    record). Highest score wins; a tie keeps merged-search
+    order. A missing answer is a Jev failure like any other —
+    the caller degrades to the merged-order first candidate."""
+    name = picked.get("name", "")
+    stats = _pick_stats(picked)
+    stats_clause = f" showing {stats}" if stats else ""
+    state_lines = [
+        f'A visitor picked the artist "{name}" from a streaming '
+        f"catalogue entry{stats_clause}. Several different artists "
+        "share this exact name; each candidate below is a different "
+        "one of them, attested by music databases.",
+    ]
+    questions: dict[str, dict] = {}
+    for i, c in enumerate(matches):
+        state_lines.append(f"Candidate {i}: {_candidate_evidence(c)}")
+        questions[f"c{i}"] = {
+            "type": "noul",
+            "instructions":
+                f"For candidate {i} only: a visitor picked the artist "
+                f'"{name}" from a streaming catalogue entry'
+                f"{stats_clause}. How likely is it that candidate {i} "
+                "is that same artist?",
+        }
+    answers = jev.ask("\n".join(state_lines), questions)["answers"]
+    best, best_score = None, None
+    for i, c in enumerate(matches):
+        key = f"c{i}"
+        if key not in answers:
+            raise JevError(f"Jev answer missing for {key}")
+        if best_score is None or answers[key] > best_score:
+            best, best_score = c, answers[key]
+    return best
+
+
+def resolve_bundle(picked: dict, wikidata, musicbrainz,
+                   jev=None, warnings: list[str] | None = None) -> dict:
     """Fill a picked candidate bundle {qid, mbid, spotify_id, name}
     out to everything the build needs, from whichever IDs the pick
     carried. The pick is the decision — this only completes its
-    per-source IDs, it never re-picks."""
+    per-source IDs, it never re-picks.
+
+    A Deezer pick carries no usable ID at all ({name, deezer_id,
+    nb_fan, nb_album}: the Deezer ID is provenance, nothing
+    downstream reads it), so it starts from the name alone: the
+    merged candidate search resolves the name, and the candidates
+    whose folded name equals the pick's AND who carry an MBID or
+    a Spotify ID are the possible resolutions. (An ID-less
+    namesake resolves nothing — its Wikidata entity, if any,
+    attests no music ID, so there is nothing to complete from.)
+    Exactly one such candidate resolves directly. More than one
+    — genuine same-name twins — is a judgment, not an ordering:
+    when a Jev client is supplied, Jev judges which candidate
+    the pick means, from the pick's catalogue stats against each
+    candidate's attested facts (see _judge_same_name); merged
+    order alone would silently take whichever twin the search
+    ranked first. If the Jev call fails, the merged-order first
+    candidate is kept — the pre-judgment behaviour — and a
+    warning is appended to `warnings` when a list is supplied.
+    The resolved candidate then flows through the same completion
+    below as an ID-carrying pick. No exact match, no resolution:
+    a ValueError fails the build's first stage rather than
+    guessing at a near-name."""
     bundle = {"qid": picked.get("qid"), "mbid": picked.get("mbid"),
               "spotify_id": picked.get("spotify_id"),
               "name": picked.get("name", "")}
+    for extra in ("deezer_id", "nb_fan", "nb_album"):
+        if picked.get(extra) is not None:
+            bundle[extra] = picked[extra]
+    if not (bundle["qid"] or bundle["mbid"] or bundle["spotify_id"]):
+        matches = [c for c in search_candidates(bundle["name"], wikidata,
+                                                musicbrainz)
+                   if (c.mbid or c.spotify_id)
+                   and _normalize_name(c.name) == _normalize_name(bundle["name"])]
+        if not matches:
+            raise ValueError(
+                f"could not resolve artist name {bundle['name']!r}: "
+                "no exact-name candidate carrying a music-source ID")
+        match = matches[0]
+        if len(matches) > 1 and jev is not None:
+            try:
+                match = _judge_same_name(picked, matches, jev)
+            except JevError as e:
+                if warnings is not None:
+                    warnings.append(
+                        f"jev same-name disambiguation for "
+                        f"{bundle['name']!r} failed: {e}; kept the "
+                        "first merged candidate")
+        bundle.update({"qid": match.qid, "mbid": match.mbid,
+                       "spotify_id": match.spotify_id,
+                       "name": match.name or bundle["name"]})
     if bundle["qid"] and (not bundle["mbid"] or not bundle["spotify_id"]
                           or not bundle["name"]):
         ent = wikidata.entity(bundle["qid"])
