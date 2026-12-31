@@ -27,7 +27,12 @@ class Track:
     track_number: int = 0
     duration_ms: int = 0
     isrc: str = ""
-    popularity: int = 0                    # Spotify 0-100
+    popularity: int | None = None          # Spotify 0-100; None = Spotify did not supply it
+                                           # (Personal-tier apps get no popularity field). The
+                                           # popularity provider may fill it from Deezer later.
+    image_url: str = ""                    # album cover art URL (closest to 300px), for the frontend
+    spotify_url: str = ""                  # track's page on Spotify (attribution link-back)
+    album_url: str = ""                    # album's page on Spotify (attribution link-back)
     explicit: bool = False
     is_playable: bool = True
     version_markers: list[str] = field(default_factory=list)  # live | remix | remaster | sped_up | clean ...
@@ -89,6 +94,8 @@ class Pool:
     candidates: list[Candidate] = field(default_factory=list)     # deduped, non-seed tracks only
     artist_stats: dict[str, dict] = field(default_factory=dict)   # spotify artist id -> {popularity, followers}
     warnings: list[str] = field(default_factory=list)             # sources that failed/skipped during the build
+    popularity_stats: dict[str, Any] = field(default_factory=dict)  # per-field source counts + coverage %,
+                                                                    # filled by graph.popularity_provider
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -98,6 +105,7 @@ class Pool:
             "candidates": [c.to_dict() for c in self.candidates],
             "artist_stats": self.artist_stats,
             "warnings": self.warnings,
+            "popularity_stats": self.popularity_stats,
         }
 
     @classmethod
@@ -109,6 +117,7 @@ class Pool:
             candidates=[Candidate.from_dict(c) for c in d.get("candidates", [])],
             artist_stats=d.get("artist_stats", {}),
             warnings=d.get("warnings", []),
+            popularity_stats=d.get("popularity_stats", {}),
         )
 
 

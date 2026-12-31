@@ -66,11 +66,8 @@ class FakeSpotify:
         self.created = None
         self.added = None
 
-    def current_user_id(self):
-        return "operator1"
-
-    def create_playlist(self, user_id, name, description, public, collaborative):
-        self.created = {"user_id": user_id, "name": name, "description": description,
+    def create_playlist(self, name, description, public, collaborative):
+        self.created = {"name": name, "description": description,
                         "public": public, "collaborative": collaborative}
         return {"id": "pl123"}
 

@@ -11,6 +11,7 @@ from playlist.sources.spotify import SpotifyClient, artist_candidate
 def raw_artist(id, name, popularity, followers=0, genres=None, images=None):
     return {"id": id, "name": name, "popularity": popularity,
             "followers": {"total": followers}, "genres": genres or [],
+            "external_urls": {"spotify": f"https://open.spotify.com/artist/{id}"},
             "images": images if images is not None else [
                 {"url": f"https://img/{id}/640", "width": 640, "height": 640},
                 {"url": f"https://img/{id}/300", "width": 300, "height": 300},
@@ -46,7 +47,8 @@ def test_candidate_field_shape():
     assert c == {"id": "big", "name": "Olivia Dean",
                  "image_url": "https://img/big/300",
                  "followers": 2_500_000, "popularity": 81,
-                 "genres": ["uk soul", "pop"]}
+                 "genres": ["uk soul", "pop"],
+                 "spotify_url": "https://open.spotify.com/artist/big"}
 
 
 def test_candidate_image_none_when_no_images():
@@ -56,7 +58,27 @@ def test_candidate_image_none_when_no_images():
 def test_candidate_tolerates_missing_fields():
     c = artist_candidate({"id": "x", "name": "X"})
     assert c == {"id": "x", "name": "X", "image_url": None,
-                 "followers": 0, "popularity": 0, "genres": []}
+                 "followers": 0, "popularity": 0, "genres": [],
+                 "spotify_url": "https://open.spotify.com/artist/x"}
+
+
+def test_candidate_spotify_url_comes_from_external_urls():
+    # A value that differs from the constructed URL proves the
+    # payload is sourced from the API's external_urls, not built.
+    raw = raw_artist("big", "Olivia Dean", 81)
+    raw["external_urls"] = {"spotify": "https://open.spotify.com/artist/big?si=marker"}
+    assert artist_candidate(raw)["spotify_url"] == \
+        "https://open.spotify.com/artist/big?si=marker"
+
+
+def test_candidate_spotify_url_falls_back_when_external_urls_absent():
+    raw = raw_artist("big", "Olivia Dean", 81)
+    del raw["external_urls"]
+    assert artist_candidate(raw)["spotify_url"] == \
+        "https://open.spotify.com/artist/big"
+    raw["external_urls"] = {}
+    assert artist_candidate(raw)["spotify_url"] == \
+        "https://open.spotify.com/artist/big"
 
 
 # -- search_artists ----------------------------------------------------
@@ -82,7 +104,7 @@ def test_search_artists_respects_limit():
 def test_search_artists_clamps_limit_to_spotify_ceiling():
     captured = {}
     make_client(ITEMS, captured).search_artists("olivia", limit=500)
-    assert captured["limit"] == 50
+    assert captured["limit"] == 10  # Personal-tier search cap (Dec 2026 tier rules)
     assert captured["type"] == "artist"
     assert captured["q"] == "olivia"
 
@@ -113,9 +135,11 @@ class FakeSearchSpotify:
 
 CANDIDATES = [
     {"id": "big", "name": "Olivia Dean", "image_url": "https://img/big/300",
-     "followers": 2_500_000, "popularity": 81, "genres": ["uk soul", "pop"]},
+     "followers": 2_500_000, "popularity": 81, "genres": ["uk soul", "pop"],
+     "spotify_url": "https://open.spotify.com/artist/big"},
     {"id": "a2", "name": "Olivia Dean", "image_url": None,
-     "followers": 10, "popularity": 3, "genres": []},
+     "followers": 10, "popularity": 3, "genres": [],
+     "spotify_url": "https://open.spotify.com/artist/a2"},
 ]
 
 
@@ -155,7 +179,7 @@ def test_handler_limit_param_and_clamp(monkeypatch):
     assert res["statusCode"] == 200
     assert json.loads(res["body"]) == {"artists": CANDIDATES[:1]}
     mod.handler({"queryStringParameters": {"q": "olivia", "limit": "999"}}, None)
-    assert fake.calls[-1] == ("olivia", 50)  # clamped to config max_limit
+    assert fake.calls[-1] == ("olivia", 10)  # clamped to config max_limit
 
 
 def test_handler_non_integer_limit_is_400(monkeypatch):
