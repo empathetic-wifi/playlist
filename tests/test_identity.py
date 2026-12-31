@@ -1,13 +1,14 @@
 """Identity: candidate merge and disambiguation.
 
-The Steve Lacy fixture is built from the recorded values of the
-real build (modern artist: Wikidata Q56733980, MusicBrainz
+The Steve Lacy fixture uses the values the live sources returned
+for the real build (verified in the Dec 31, 2026 smoke run):
+modern artist — Wikidata Q56733980, MusicBrainz
 b29020d6-5dbf-4c99-b16f-c009f8a712ff, Spotify
-57vWImR43h4CaDao012Ofp; MusicBrainz search scores: the jazz
-saxophonist 100, the modern artist 85; both finalists attested by
-both sources, the death year breaking the tie). The jazz artist's
-own Spotify/MusicBrainz IDs are stand-ins — the assertion that
-matters is which candidate the rules pick and why.
+57vWImR43h4CaDao012Ofp, search score 85; the jazz saxophonist
+(1934–2004) — Wikidata Q504641, MusicBrainz
+ca9766a0-1c30-43e6-a213-bac1334efc4a, Spotify
+1BEsuwAkTQMG50TeHB5qny, search score 100. Both finalists attested
+by both sources; the death year breaks the tie.
 """
 from playlist.identity import (Candidate, disambiguate, merge_candidates,
                                search_candidates)
@@ -15,9 +16,9 @@ from playlist.identity import (Candidate, disambiguate, merge_candidates,
 MODERN_SPOTIFY = "57vWImR43h4CaDao012Ofp"
 MODERN_MBID = "b29020d6-5dbf-4c99-b16f-c009f8a712ff"
 MODERN_QID = "Q56733980"
-JAZZ_SPOTIFY = "jazz-stand-in00000000"
-JAZZ_MBID = "jazz-mbid-stand-in"
-JAZZ_QID = "Qjazzstandin"
+JAZZ_SPOTIFY = "1BEsuwAkTQMG50TeHB5qny"
+JAZZ_MBID = "ca9766a0-1c30-43e6-a213-bac1334efc4a"
+JAZZ_QID = "Q504641"
 
 
 def _steve_lacy():

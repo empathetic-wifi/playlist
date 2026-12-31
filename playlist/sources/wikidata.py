@@ -21,9 +21,10 @@ re-resolves from Wikidata.
 from __future__ import annotations
 
 import re
+import time
 from typing import Any, Iterable
 
-from .http import get_json, RateLimiter
+from .http import get_json, RateLimiter, RateLimitError
 
 API = "https://www.wikidata.org/w/api.php"
 SPARQL_API = "https://query.wikidata.org/sparql"
@@ -87,15 +88,37 @@ def spotify_ids_from_url_rels(artist_entity: dict) -> list[str]:
 
 class WikidataClient:
     def __init__(self, user_agent: str = "imsoniche/0.1 ( list-mode backend )",
-                 rate_limit_per_sec: float = 2.0):
+                 rate_limit_per_sec: float = 2.0, max_attempts: int = 5,
+                 sleep=time.sleep):
         self.headers = {"User-Agent": user_agent}
         self.limiter = RateLimiter(rate_limit_per_sec)
+        self.max_attempts = max_attempts
+        self._sleep = sleep
         self.calls = 0
 
     def _get(self, params: dict) -> Any:
-        self.calls += 1
-        return get_json(API, params={"format": "json", **params},
-                        headers=self.headers, limiter=self.limiter)
+        return self._get_url(API, params={"format": "json", **params},
+                             headers=self.headers)
+
+    def _get_url(self, url: str, params: dict, headers: dict) -> Any:
+        """One logical call, retried on HTTP 429: Wikimedia sheds
+        load with 429s (the SPARQL endpoint especially), and a
+        crosswalk that gives up on the first one degrades every
+        build to the slow per-artist fallback. Backoff honours the
+        provider's Retry-After when it sent one."""
+        last: Exception | None = None
+        for attempt in range(self.max_attempts):
+            self.calls += 1
+            try:
+                return get_json(url, params=params, headers=headers,
+                                limiter=self.limiter)
+            except RateLimitError as e:
+                last = e
+                if attempt + 1 < self.max_attempts:
+                    wait = e.retry_after if e.retry_after is not None \
+                        else min(20.0, 2.0 * (attempt + 1))
+                    self._sleep(wait)
+        raise last if last is not None else RuntimeError("unreachable")
 
     # -- search ------------------------------------------------------
     def search_entities(self, name: str, limit: int = 10) -> list[dict]:
@@ -157,11 +180,10 @@ class WikidataClient:
                 "  ?item wdt:P434 ?mbid.\n"
                 "  OPTIONAL { ?item wdt:P1902 ?spotify. }\n"
                 "}")
-            self.calls += 1
-            res = get_json(SPARQL_API, params={"query": query, "format": "json"},
-                           headers={**self.headers,
-                                    "Accept": "application/sparql-results+json"},
-                           limiter=self.limiter)
+            res = self._get_url(
+                SPARQL_API, params={"query": query, "format": "json"},
+                headers={**self.headers,
+                         "Accept": "application/sparql-results+json"})
             for row in (res.get("results") or {}).get("bindings", []):
                 mbid = (row.get("mbid") or {}).get("value")
                 if not mbid or mbid in out:

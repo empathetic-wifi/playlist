@@ -53,6 +53,23 @@ def test_crosswalk_sparql_batches_and_parses(monkeypatch):
     assert out["m2"] == {"qid": "Q2", "spotify_id": None}
 
 
+def test_429_is_retried_with_backoff(monkeypatch):
+    from playlist.sources.http import RateLimitError
+    attempts = {"n": 0}
+    waits = []
+    def fake(url, params=None, headers=None, limiter=None):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise RateLimitError("429", retry_after=3)
+        return {"search": []}
+    monkeypatch.setattr(wd, "get_json", fake)
+    c = wd.WikidataClient(user_agent="test", rate_limit_per_sec=1000,
+                          sleep=waits.append)
+    assert c.search_entities("X") == []
+    assert attempts["n"] == 2 and waits == [3]  # Retry-After honoured
+    assert c.calls == 2
+
+
 def test_spotify_ids_from_url_rels():
     ent = {"relations": [
         {"type": "official homepage", "url": {"resource": "https://example.com"}},
