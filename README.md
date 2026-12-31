@@ -1,13 +1,22 @@
 # playlist
 
-**Status: retired. This backend is not deployed.**
+**Status: the deployed Spotify-playlist stack is retired. The
+scoring/graph core in this repo is the foundation of the list-mode
+backend, which is designed but not yet deployed.**
 
-This repo is kept as history and reference for its scoring and graph
-code — the candidate-pool builder, tie-fact assembly, dedup,
-selection, and the Jev (TypeSafe) scoring client and rubric
-(`playlist/scoring/rubric.md`). Nothing in this repo is running:
-there is no live API, no deployed AWS stack, and no service to
-point a frontend at.
+The deployed Spotify-playlist stack is retired: the AWS stack is
+deleted, there is no live playlist-creation API, and there is no
+Spotify dev API, OAuth, or playlist writes.
+
+The list-mode backend reuses this repo's scoring/graph core:
+`playlist/jev_client.py`, `playlist/scoring/`, `playlist/graph/`
+(builder, ties, dedup, popularity), and `playlist/selection/`.
+`playlist/output/playlist.py` and the Spotify source are not part
+of the list backend.
+
+The list-mode backend is a public API: a visitor inputs an artist
+and gets back a scored song list with rank, tie, score, and a
+Spotify URL per track. It is designed but not yet deployed.
 
 ## Where the product lives
 
