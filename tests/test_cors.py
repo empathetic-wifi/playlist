@@ -1,64 +1,89 @@
-"""CORS: the frontend at playlist.empatheticwifi.com calls the API
-cross-origin, so the template must allow exactly that origin — and
-config.yaml is the canonical home of the value, with the template's
-CorsAllowOrigin parameter mirroring it. These tests pin both halves
-and fail if they drift apart."""
+"""CORS + template structure: the API is called cross-origin from
+exactly one origin (https://imsoniche.com, the hosted frontend).
+Two values must agree:
+
+  1. config.yaml's api.cors_allow_origin — playlist.responses puts
+     it on every Lambda response (the API uses Lambda proxy
+     integration, so response headers come from the code);
+  2. template.yaml's CorsAllowOrigin parameter default, which the
+     HTTP API's CORS configuration references to answer preflights
+     (SAM cannot read the YAML, so the value is mirrored there).
+
+Never a wildcard. The rest of the test pins the template's shape:
+the three routes on one function, the job bucket's 1-day
+lifecycle, and the TypeSafe key arriving by SSM parameter
+reference only (the global /empwifi parameter).
+"""
+import re
 from pathlib import Path
 
 import yaml
 
+from playlist.config import load_config
+
 ROOT = Path(__file__).resolve().parent.parent
-ORIGIN = "https://playlist.empatheticwifi.com"
 
 
 class _CfnLoader(yaml.SafeLoader):
-    """SafeLoader that tolerates CloudFormation intrinsic tags
-    (!Ref, !Sub, !GetAtt, ...) by constructing the underlying node."""
+    pass
 
 
-def _construct_intrinsic(loader, tag_suffix, node):
-    if isinstance(node, yaml.ScalarNode):
-        return loader.construct_scalar(node)
+def _unknown(loader, tag_suffix, node):
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node)
     if isinstance(node, yaml.SequenceNode):
         return loader.construct_sequence(node)
-    return loader.construct_mapping(node)
+    return loader.construct_scalar(node)
 
 
-_CfnLoader.add_multi_constructor("!", _construct_intrinsic)
+_CfnLoader.add_multi_constructor("!", _unknown)
 
 
-def _template():
-    return yaml.load((ROOT / "template.yaml").read_text(), Loader=_CfnLoader)
+def _template() -> dict:
+    return yaml.load((ROOT / "template.yaml").read_text(encoding="utf-8"),
+                     Loader=_CfnLoader)
 
 
-def test_config_holds_the_canonical_origin():
-    from playlist.config import load_config
-    assert load_config()["api"]["cors_allow_origin"] == ORIGIN
+def test_template_cors_mirrors_config():
+    cfg_origin = load_config()["api"]["cors_allow_origin"]
+    tpl = _template()
+    assert tpl["Parameters"]["CorsAllowOrigin"]["Default"] == cfg_origin
+    cors = tpl["Resources"]["HttpApi"]["Properties"]["CorsConfiguration"]
+    # The single allowed origin is the CorsAllowOrigin parameter
+    # (a !Ref, which the loader renders as its scalar name).
+    assert cors["AllowOrigins"] == ["CorsAllowOrigin"]
 
 
-def test_template_parameter_mirrors_config():
-    param = _template()["Parameters"]["CorsAllowOrigin"]
-    assert param["Default"] == ORIGIN
+def test_no_wildcard_origin_anywhere():
+    text = (ROOT / "template.yaml").read_text(encoding="utf-8")
+    assert "*" not in text
+    assert load_config()["api"]["cors_allow_origin"] != "*"
 
 
-def test_api_cors_allows_frontend_origin_methods_headers():
-    cors = _template()["Globals"]["Api"]["Cors"]
-    # The origin comes from the parameter (never a bare "*").
-    assert "CorsAllowOrigin" in str(cors["AllowOrigin"])
-    assert cors["AllowOrigin"] != "*"
-    for method in ("GET", "POST", "OPTIONS"):
-        assert method in cors["AllowMethods"]
-    # The only non-simple header the frontend sends (POST /universes).
-    assert "Content-Type" in cors["AllowHeaders"]
+def test_template_routes_and_worker():
+    tpl = _template()
+    fn = tpl["Resources"]["WorkerFunction"]["Properties"]
+    assert fn["Handler"] == "lambda.worker.handler.handler"
+    routes = {(e["Properties"]["Method"], e["Properties"]["Path"])
+              for e in fn["Events"].values()}
+    assert routes == {("GET", "/search"), ("POST", "/lists"),
+                      ("GET", "/lists/{job_id}")}
+    env = fn["Environment"]["Variables"]
+    assert env["TYPESAFE_API_KEY_PARAM"] == "TypeSafeApiKeyParamName"
+    assert env["JOB_BUCKET"] == "JobBucket"
 
 
-def test_gateway_responses_carry_cors_header():
-    resources = _template()["Resources"]
-    for name, rtype in (("GatewayResponse4XX", "DEFAULT_4XX"),
-                        ("GatewayResponse5XX", "DEFAULT_5XX")):
-        res = resources[name]
-        assert res["Type"] == "AWS::ApiGateway::GatewayResponse"
-        assert res["Properties"]["ResponseType"] == rtype
-        header = res["Properties"]["ResponseParameters"][
-            "gatewayresponse.header.Access-Control-Allow-Origin"]
-        assert "CorsAllowOrigin" in str(header)
+def test_job_bucket_expires_records_after_a_day():
+    tpl = _template()
+    rules = tpl["Resources"]["JobBucket"]["Properties"]["LifecycleConfiguration"]["Rules"]
+    assert any(r.get("ExpirationInDays") == 1 and r.get("Prefix") == "jobs/"
+               for r in rules)
+
+
+def test_typesafe_key_is_a_parameter_reference_not_a_value():
+    tpl = _template()
+    param = tpl["Parameters"]["TypeSafeApiKeyParamName"]
+    assert param["Default"] == "/empwifi/typesafe-api-key"
+    text = (ROOT / "template.yaml").read_text(encoding="utf-8")
+    # The parameter NAME may appear; no key-shaped value may.
+    assert not re.search(r"jev[-_][A-Za-z0-9]{16,}", text)

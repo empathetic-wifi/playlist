@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "playlist"
 version = "0.1.0"
-description = "Public artist-universe playlist generator: related + new tracks around a seed artist, scored with Jev (TypeSafe)."
+description = "imsoniche list-mode backend: a scored 20-track list from an artist's musical universe — identity from Wikidata, ties from MusicBrainz, tracks from stats.fm, judgment from Jev (TypeSafe)."
 requires-python = ">=3.11"
 dependencies = ["PyYAML>=6.0"]
 

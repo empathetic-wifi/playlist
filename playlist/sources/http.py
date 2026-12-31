@@ -37,59 +37,22 @@ class RateLimitError(SourceError):
     decide how a caller should react kept as structured fields:
 
       reason      — the provider's machine-readable reason, parsed
-                    from the error body when it sends one. Spotify
-                    sends "QUOTA_EXCEEDED" for its account-level
-                    quota; a plain rate-limit 429 carries no reason.
+                    from the error body when it sends one; a plain
+                    rate-limit 429 carries no reason.
       retry_after — the Retry-After response header, in whole
-                    seconds, when the provider sent one. For a
-                    quota 429 it is the only authoritative signal
-                    for when the quota resets.
+                    seconds, when the provider sent one — the
+                    authoritative signal for when to call again.
 
-    Spotify's two 429s are different systems (Personal-tier docs,
-    verified Dec 27 2026): the plain one is a short rolling-window
-    rate limit — wait Retry-After and retrying is fine. The
-    QUOTA_EXCEEDED one is a per-developer-account request budget
-    with unpublished bucket sizes — the official handling is to
-    STOP calling the affected endpoints and not auto-retry, so
-    handlers fail the run fast on it (see is_quota) instead of
-    letting SQS retries re-arm the exhaustion. Only the Retry-After
-    header is ever read off an error response — no other headers,
-    and never anything credential-shaped."""
+    Callers retry a 429 with backoff (MusicBrainz sheds load this
+    way under its global cap). Only the Retry-After header is ever
+    read off an error response — no other headers, and never
+    anything credential-shaped."""
 
     def __init__(self, message: str, reason: str | None = None,
                  retry_after: int | None = None):
         super().__init__(message)
         self.reason = reason
         self.retry_after = retry_after
-
-    @property
-    def is_quota(self) -> bool:
-        return self.reason == "QUOTA_EXCEEDED"
-
-
-def is_quota_exceeded(error: BaseException) -> bool:
-    """True when `error` is a provider quota exhaustion (as opposed
-    to a plain rate limit or any other failure)."""
-    return isinstance(error, RateLimitError) and error.is_quota
-
-
-def failure_summary(error: BaseException) -> str:
-    """The error text written to a run record. For a quota error it
-    names the quota nature and the Retry-After window when known, so
-    the status endpoint surfaces "Spotify quota — retry after ~X"
-    rather than a bare provider dump; anything else is str(error)."""
-    if is_quota_exceeded(error):
-        assert isinstance(error, RateLimitError)
-        summary = ("Spotify quota exceeded (QUOTA_EXCEEDED: the "
-                   "Personal-tier per-account request quota, not the "
-                   "short-window rate limit)")
-        if error.retry_after is not None:
-            summary += (f"; Retry-After {error.retry_after}s — the "
-                        "build can be re-requested after that window")
-        else:
-            summary += "; no Retry-After header was sent"
-        return f"{summary}. Provider said: {error}"[:500]
-    return str(error)[:500]
 
 
 def _parse_reason(body_text: str) -> str | None:
@@ -132,10 +95,10 @@ def _raise_http_error(method: str, url: str,
                       error: urllib.error.HTTPError) -> None:
     """Raise the SourceError for an HTTP error response, keeping a
     bounded snippet of the provider's body in the message (a failure
-    must be diagnosable from logs alone — the status code by itself
-    hid Spotify's "invalid limit" message for the Personal-tier
-    albums cap). A 429 raises RateLimitError instead, carrying the
-    parsed reason and Retry-After as structured fields."""
+    must be diagnosable from logs alone — a bare status code hides
+    the provider's actual complaint). A 429 raises RateLimitError
+    instead, carrying the parsed reason and Retry-After as
+    structured fields."""
     body = error.read().decode("utf-8", "replace")
     message = f"{method} {url} -> HTTP {error.code}: {body[:300]}"
     if error.code == 429:

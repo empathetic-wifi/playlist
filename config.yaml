@@ -12,7 +12,7 @@ api:
   # parameter that MIRRORS this value; keep the two in step (the
   # deploy passes the parameter explicitly). tests/test_cors.py
   # fails if they drift apart.
-  cors_allow_origin: "https://playlist.empatheticwifi.com"
+  cors_allow_origin: "https://imsoniche.com"
 
 list:
   size: 20                       # tracks in the delivered list
