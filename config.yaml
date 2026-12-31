@@ -72,6 +72,11 @@ selection:
     cover: 2
 
 sources:
+  deezer:
+    # Plain browser UA: api.deezer.com (Akamai) intermittently
+    # 403s anything else. The value is the one the universe-build
+    # scripts used (see ~/workspace/api-bank/deezer.md).
+    user_agent: "Mozilla/5.0"
   musicbrainz:
     rate_limit_per_sec: 1.0      # MusicBrainz etiquette: max 1 req/s
     user_agent: "imsoniche/0.1 ( list-mode backend )"

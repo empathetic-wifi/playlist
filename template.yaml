@@ -2,7 +2,8 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
   imsoniche list-mode backend: one worker Lambda behind an HTTP API
-  (GET /search, POST /lists, GET /lists/{job_id}) and an S3 job
+  (GET /search, GET /search/deezer, POST /lists, GET /lists/{job_id})
+  and an S3 job
   bucket whose lifecycle expires job records after a day. The only
   secret is the TypeSafe API key, read at runtime from an SSM
   SecureString named by parameter — the key value is not in this
@@ -116,6 +117,12 @@ Resources:
             ApiId: !Ref HttpApi
             Method: GET
             Path: /search
+        SearchDeezer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Method: GET
+            Path: /search/deezer
         CreateList:
           Type: HttpApi
           Properties:
