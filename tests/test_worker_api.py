@@ -188,9 +188,14 @@ def test_async_invocation_runs_the_build(monkeypatch):
     from tests.test_builder import (FakeMusicBrainz as BuilderMB,
                                     FakeStatsFm, FakeWikidata as BuilderWD)
     handler, store, _i = _wired(monkeypatch)
+    # The client dict keeps production's shape — including the
+    # "deezer" client the search leg added — so this test covers the
+    # handler -> run_list_job wiring as deployed, not a trimmed copy
+    # of it (the deezer key is what broke every build in prod).
     monkeypatch.setattr(handler, "_source_clients",
                         lambda cfg: {"wikidata": BuilderWD(),
                                      "musicbrainz": BuilderMB(),
+                                     "deezer": FakeDeezer(),
                                      "statsfm": FakeStatsFm()})
 
     class FakeJev:
