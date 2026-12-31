@@ -13,16 +13,15 @@ The product flow shows the candidate list to the user and the
 user picks. disambiguate() applies the same evidence mechanically
 (batch tooling, tests) with its rationale recorded.
 
-/search runs Wikidata-first (search_candidates_fast): the merged
-search above is its fallback for a name Wikidata doesn't know at
-all, and the direct entry point for the CLI and bundle resolution.
+/search runs the Wikidata-only search (search_candidates_wikidata),
+filtered to music entities. The merged search is the direct entry
+point for the CLI and bundle resolution.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .sources.http import SourceError
 from .sources.wikidata import parse_identity, spotify_ids_from_url_rels
 
 _MUSIC_WORDS = ("singer", "songwriter", "musician", "rapper", "producer",
@@ -157,10 +156,9 @@ def search_candidates(name: str, wikidata, musicbrainz,
     they are capped.
 
     This is the slow, complete search (measured ~16s against
-    ~1.6s for the Wikidata-only list): /search uses it only as the
-    fallback for a name Wikidata doesn't know at all
-    (search_candidates_fast); the CLI and bundle resolution use
-    it directly, where the cross-source evidence is the point."""
+    ~1.6s for the Wikidata-only list): the CLI and bundle
+    resolution use it directly, where the cross-source evidence
+    is the point."""
     wd_hits, wd_entities = _wikidata_side(name, wikidata, limit)
     mb_artists = musicbrainz.search_artists(name, limit=limit)
     mb_spotify: dict[str, list[str]] = {}
@@ -176,56 +174,93 @@ def search_candidates(name: str, wikidata, musicbrainz,
     return merge_candidates(wd_hits, wd_entities, mb_artists, mb_spotify)
 
 
+# The /search music-entity filter's QID sets (labels verified
+# against Wikidata when the sets were written, Dec 31, 2026).
+# P31 types that make an entity a music GROUP:
+MUSIC_GROUP_TYPES = {
+    "Q215380",   # musical group
+    "Q2088357",  # musical ensemble
+    "Q9212979",  # musical duo
+    "Q641066",   # girl group
+    "Q216337",   # boy band
+    "Q215048",   # supergroup
+    "Q42998",    # orchestra
+    "Q131186",   # choir
+    "Q120544",   # vocal group
+    "Q207378",   # big band
+    "Q207338",   # string quartet
+    "Q5741069",  # rock band
+}
+# P106 occupations that make an entity a music ARTIST:
+MUSIC_OCCUPATIONS = {
+    "Q177220",    # singer
+    "Q639669",    # musician
+    "Q2252262",   # rapper
+    "Q488205",    # singer-songwriter
+    "Q753110",    # songwriter
+    "Q36834",     # composer
+    "Q183945",    # record producer
+    "Q130857",    # disc jockey
+    "Q158852",    # conductor
+    "Q806349",    # bandleader
+    "Q855091",    # guitarist
+    "Q486748",    # pianist
+    "Q386854",    # drummer
+    "Q1259917",   # violinist
+    "Q584301",    # bassist
+    "Q1214796",   # double-bassist
+    "Q12800682",  # saxophonist
+    "Q13219637",  # cellist
+    "Q12377274",  # trumpeter
+    "Q1327329",   # multi-instrumentalist
+    "Q1075651",   # keyboardist
+    "Q12902372",  # flautist
+    "Q118397797", # flutist
+    "Q2643890",   # vocalist
+    "Q2865819",   # opera singer
+    "Q1643514",   # music arranger
+    "Q1415090",   # film score composer
+    "Q59958430",  # beatboxer
+    "Q18277803",  # turntabler
+    "Q100493654", # hip-hop musician
+}
+
+
+def _is_music_entity(entity: dict) -> bool:
+    """Is this Wikidata entity identifiably a music artist or
+    group? Evidence, any one of: a MusicBrainz ID (P434) or
+    Spotify artist ID (P1902) — the ID itself is the attestation;
+    a group instance-of (P31); a music occupation (P106); or a
+    band membership (P463) on a person (P31 human) — P463 alone
+    is not enough, because on a company it records organisation
+    membership, not band membership (the Chanel fashion house
+    carries one)."""
+    ident = parse_identity(entity)
+    if ident["mbid"] or ident["spotify_artist_ids"]:
+        return True
+    if MUSIC_GROUP_TYPES.intersection(ident["instance_of"]):
+        return True
+    if MUSIC_OCCUPATIONS.intersection(ident["occupations"]):
+        return True
+    return "Q5" in ident["instance_of"] and bool(ident["member_of"])
+
+
 def search_candidates_wikidata(name: str, wikidata,
                                limit: int = 10) -> list[Candidate]:
-    """The Wikidata-only candidate list: name hits merged with
+    """/search's candidate list: Wikidata name hits merged with
     their identity claims (description, life dates, P434 MBID,
-    P1902 Spotify ID). No MusicBrainz calls at all — two Wikidata
-    calls total. Candidates carry no MusicBrainz `type` and no
-    search score; the picker renders name, description and dates,
-    which all come from Wikidata."""
+    P1902 Spotify ID), FILTERED to music entities
+    (_is_music_entity). No MusicBrainz calls at all — two
+    Wikidata calls total. Non-artists and unknown names return
+    an empty list, by design: the picker is for artists, and a
+    list of namesakes helps nobody pick one. Candidates carry
+    no MusicBrainz `type` and no search score; the picker
+    renders name, description and dates, which all come from
+    Wikidata."""
     wd_hits, wd_entities = _wikidata_side(name, wikidata, limit)
+    wd_hits = [h for h in wd_hits
+               if _is_music_entity(wd_entities.get(h.get("id"), {}))]
     return merge_candidates(wd_hits, wd_entities, [], {})
-
-
-# How many candidates must carry an MBID or a Spotify ID before
-# the Wikidata-only list is trusted on its own (see
-# search_candidates_fast). The fallback exists for names Wikidata
-# doesn't know at all — the niche artist with no Wikidata entity,
-# resolved count 0. One or two resolved candidates is a good
-# result, not a thin one: the rest of a typical hit list is
-# books, discography pages and disambiguation noise. Default 1.
-FAST_SEARCH_MIN_RESOLVED = 1
-
-
-def search_candidates_fast(name: str, wikidata, musicbrainz,
-                           limit: int = 10,
-                           min_resolved: int = FAST_SEARCH_MIN_RESOLVED
-                           ) -> list[Candidate]:
-    """/search's search: Wikidata-first, MusicBrainz only when
-    Wikidata doesn't know the name at all.
-
-    The fast path returns the Wikidata-only list whenever at
-    least `min_resolved` (default 1) of its candidates carry an
-    MBID or a Spotify ID. Below that — no resolved candidate, or
-    an empty list — it falls back to the full merged
-    search_candidates (which re-runs the two fast Wikidata
-    calls; they are cheap, and keeping the merged path
-    self-contained is worth more than the saved round-trips).
-    The fallback is non-fatal: if the merged search raises
-    SourceError (MusicBrainz busy — the weather the fallback
-    gets invoked in), the Wikidata-only list is returned rather
-    than failing the search. A pick from the fast path is a
-    sufficient bundle: build stage 1 (resolve_bundle) re-resolves
-    from whichever of qid / mbid / spotify_id the pick carried."""
-    cands = search_candidates_wikidata(name, wikidata, limit=limit)
-    resolved = sum(1 for c in cands if c.mbid or c.spotify_id)
-    if resolved >= min_resolved:
-        return cands
-    try:
-        return search_candidates(name, wikidata, musicbrainz, limit=limit)
-    except SourceError:
-        return cands
 
 
 def disambiguate(candidates: list[Candidate],

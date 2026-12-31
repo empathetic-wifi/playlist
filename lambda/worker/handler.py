@@ -1,14 +1,10 @@
 """The list-mode worker Lambda: one function behind the whole API.
 
-  GET  /search?q=<name>     -> {"candidates": [...]} — artist
-                               candidates, Wikidata-first (the
-                               merged Wikidata + MusicBrainz search
-                               runs only when no Wikidata candidate
-                               carries an MBID or Spotify ID — a name
-                               Wikidata doesn't know at all — and a
-                               failure there degrades to the
-                               Wikidata-only list). The visitor
-                               picks one. The pick is the identity
+  GET  /search?q=<name>     -> {"candidates": [...]} — Wikidata
+                               music-entity candidates; non-artists
+                               and unknown names return an empty
+                               list, by design. The visitor picks
+                               one. The pick is the identity
                                decision: nothing downstream re-picks.
   POST /lists               -> 202 {"job_id": ...} — body is the
                                picked candidate bundle {qid, mbid,
@@ -104,12 +100,10 @@ def _search(event):
         except (TypeError, ValueError):
             return respond(400, {"error": "'limit' must be an integer"})
     limit = max(1, min(limit, 25))
-    from playlist.identity import search_candidates_fast
+    from playlist.identity import search_candidates_wikidata
     clients = _source_clients(cfg)
-    min_resolved = int(cfg.get("search", {}).get("fast_min_resolved", 1))
-    candidates = search_candidates_fast(q, clients["wikidata"],
-                                        clients["musicbrainz"], limit=limit,
-                                        min_resolved=min_resolved)
+    candidates = search_candidates_wikidata(q, clients["wikidata"],
+                                            limit=limit)
     return respond(200, {"candidates": [c.to_payload() for c in candidates]})
 
 

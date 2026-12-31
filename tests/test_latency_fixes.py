@@ -1,11 +1,10 @@
 """Latency fixes (Dec 31, 2026): crosswalk-after-cap, the
 Wikidata Retry-After cap, right-sized MusicBrainz retry profiles,
-and the Wikidata-first /search with its not-known-at-all fallback.
-Fakes only, no network."""
+and the /search music-entity filter. Fakes only, no network."""
 import playlist.sources.musicbrainz as mb_mod
 import playlist.sources.wikidata as wd_mod
 from playlist.graph.builder import GraphBuilder
-from playlist.identity import (resolve_bundle, search_candidates_fast)
+from playlist.identity import (resolve_bundle, search_candidates_wikidata)
 from playlist.sources.http import RateLimitError, SourceError
 from playlist.sources.statsfm import StatsFmClient
 
@@ -179,7 +178,7 @@ def test_mb_light_profile_two_attempts_short_sleep(monkeypatch):
 
 
 # ------------------------------------------------------------------
-# 3. Wikidata-first search
+# 3. /search music-entity filter
 # ------------------------------------------------------------------
 
 MODERN = {"qid": "Q56733980", "mbid": "b29020d6-5dbf-4c99-b16f-c009f8a712ff",
@@ -188,12 +187,23 @@ JAZZ = {"qid": "Q504641", "mbid": "ca9766a0-1c30-43e6-a213-bac1334efc4a",
         "spotify": "1BEsuwAkTQMG50TeHB5qny"}
 
 
+def _item_claims(qids):
+    return [{"mainsnak": {"datavalue": {"value": {"id": q}}}}
+            for q in qids]
+
+
 def _entity(ids: dict) -> dict:
     claims = {}
     if ids.get("spotify"):
         claims["P1902"] = [{"mainsnak": {"datavalue": {"value": ids["spotify"]}}}]
     if ids.get("mbid"):
         claims["P434"] = [{"mainsnak": {"datavalue": {"value": ids["mbid"]}}}]
+    if ids.get("instance_of"):
+        claims["P31"] = _item_claims(ids["instance_of"])
+    if ids.get("occupations"):
+        claims["P106"] = _item_claims(ids["occupations"])
+    if ids.get("member_of"):
+        claims["P463"] = _item_claims(ids["member_of"])
     return {"claims": claims}
 
 
@@ -210,34 +220,91 @@ class _SearchWikidata:
 
 class _ExplodingMusicBrainz:
     def search_artists(self, name, limit=10):
-        raise AssertionError("MusicBrainz must not be called on the fast path")
+        raise AssertionError("MusicBrainz must not be called")
 
     def artist_full(self, mbid, **kwargs):
-        raise AssertionError("MusicBrainz must not be called on the fast path")
+        raise AssertionError("MusicBrainz must not be called")
 
 
-class _MergedMusicBrainz:
-    def __init__(self):
-        self.searched = False
+def test_search_filter_denzel_shape():
+    # Sam's live screenshot: the unfiltered Wikidata list for
+    # "denzel" led with the name itself, an actor and athletes;
+    # the rapper was fifth. Only the music entities survive,
+    # in their original order.
+    hits = [
+        {"id": "Qd1", "label": "Denzel", "description": "male given name"},
+        {"id": "Qd2", "label": "Denzel", "description": "family name"},
+        {"id": "Qd3", "label": "Denzel Washington",
+         "description": "American actor (born 1954)"},
+        {"id": "Qd4", "label": "Denzel Dumfries",
+         "description": "Dutch association football player (born 1996)"},
+        {"id": "Qd5", "label": "Denzel Curry",
+         "description": "American rapper from Florida (born 1995)"},
+        {"id": "Qd6", "label": "Denzel Baptiste",
+         "description": "American record producer and songwriter"},
+        {"id": "Qd7", "label": "Denzel Obasi", "description": ""},
+        {"id": "Qd8", "label": "Denzel Mahoney",
+         "description": "American basketball player (b. 1998)"},
+    ]
+    entities = {
+        "Qd1": _entity({"instance_of": ["Q202444"]}),    # male given name
+        "Qd2": _entity({"instance_of": ["Q101352"]}),    # family name
+        "Qd3": _entity({"occupations": ["Q33999"]}),     # actor
+        "Qd4": _entity({"occupations": ["Q937857"]}),    # football player
+        "Qd5": _entity({"spotify": "sp-curry"}),         # P1902 attests
+        "Qd6": _entity({"occupations": ["Q183945"]}),    # record producer
+        "Qd7": _entity({}),
+        "Qd8": _entity({"occupations": ["Q3665646"]}),   # basketball player
+    }
+    cands = search_candidates_wikidata("denzel",
+                                       _SearchWikidata(hits, entities))
+    assert [c.name for c in cands] == ["Denzel Curry", "Denzel Baptiste"]
+    assert cands[0].spotify_id == "sp-curry"
 
-    def search_artists(self, name, limit=10):
-        self.searched = True
-        return [{"id": "mb-niche", "name": "Niche Act", "score": 90,
-                 "type": "Group", "life-span": {"begin": "2015-01-01"}}]
 
-    def artist_full(self, mbid, **kwargs):
-        return {"relations": [
-            {"url": {"resource": "https://open.spotify.com/artist/spniche"}}]}
+def test_search_filter_chanel_shape():
+    # The other screenshot: a fashion house, name entries and a
+    # 1910 badminton player around the one singer.
+    hits = [
+        {"id": "Qc1", "label": "Chanel",
+         "description": "French fashion house"},
+        {"id": "Qc2", "label": "Chanel",
+         "description": "female given name"},
+        {"id": "Qc3", "label": "Chanel Terrero",
+         "description": "Spanish-Cuban singer and actress (b. 1991)"},
+        {"id": "Qc4", "label": "Chanel", "description": "family name"},
+        {"id": "Qc5", "label": "Chanel",
+         "description": "badminton player (b. 1910)"},
+    ]
+    entities = {
+        # The fashion house carries a P463 (organisation
+        # membership) — that must not make it a music entity.
+        "Qc1": _entity({"instance_of": ["Q4830453"],
+                        "member_of": ["Q29016640"]}),
+        "Qc2": _entity({"instance_of": ["Q202444"]}),
+        "Qc3": _entity({"spotify": "sp-terrero"}),
+        "Qc4": _entity({"instance_of": ["Q101352"]}),
+        "Qc5": _entity({"occupations": ["Q3665646"]}),   # athlete, non-music
+    }
+    cands = search_candidates_wikidata("chanel",
+                                       _SearchWikidata(hits, entities))
+    assert [c.name for c in cands] == ["Chanel Terrero"]
+    assert cands[0].spotify_id == "sp-terrero"
 
 
-class _FailingMusicBrainz:
-    """The merged search's MusicBrainz side, in 503 weather."""
-
-    def search_artists(self, name, limit=10):
-        raise SourceError("MusicBrainz gave up: 503 storm")
-
-    def artist_full(self, mbid, **kwargs):
-        raise SourceError("MusicBrainz gave up: 503 storm")
+def test_search_filter_nonsense_returns_empty():
+    # No music signals anywhere: an empty list, by design — not
+    # the unfiltered list, not an error.
+    hits = [
+        {"id": "Qn1", "label": "Zqxwy", "description": "family name"},
+        {"id": "Qn2", "label": "Zqxwy", "description": "village"},
+    ]
+    entities = {
+        "Qn1": _entity({"instance_of": ["Q101352"]}),
+        "Qn2": _entity({"instance_of": ["Q532"]}),       # village
+    }
+    assert search_candidates_wikidata(
+        "zqxwy", _SearchWikidata(hits, entities)) == []
 
 
 def _lacy_wikidata():
@@ -253,15 +320,15 @@ def _lacy_wikidata():
     ]
     entities = {
         JAZZ["qid"]: _entity(JAZZ), MODERN["qid"]: _entity(MODERN),
-        "Qthird": _entity({"mbid": "mb-third", "spotify": "sp-third"}),
-        "Qfourth": _entity({"mbid": "mb-fourth", "spotify": "sp-fourth"}),
+        "Qthird": _entity({"occupations": ["Q1424105"]}),   # racing driver
+        "Qfourth": _entity({"occupations": ["Q937857"]}),   # football player
     }
     return _SearchWikidata(hits, entities)
 
 
-def test_fast_search_wikidata_only_when_resolved_enough():
-    cands = search_candidates_fast("Steve Lacy", _lacy_wikidata(),
-                                   _ExplodingMusicBrainz())
+def test_search_filter_both_steve_lacys_survive():
+    cands = search_candidates_wikidata("Steve Lacy", _lacy_wikidata())
+    assert [c.qid for c in cands] == [JAZZ["qid"], MODERN["qid"]]
     by_qid = {c.qid: c for c in cands}
     modern = by_qid[MODERN["qid"]]
     assert modern.mbid == MODERN["mbid"] and modern.spotify_id == MODERN["spotify"]
@@ -269,54 +336,30 @@ def test_fast_search_wikidata_only_when_resolved_enough():
     assert by_qid[JAZZ["qid"]].spotify_id == JAZZ["spotify"]
 
 
-def test_fast_search_two_resolved_candidates_stay_on_fast_path():
-    # The deployed "steve lacy" shape: a full hit list where only
-    # the two real artists carry IDs and the rest is noise (books,
-    # discography and disambiguation pages). Two resolved is a
-    # good Wikidata result, not a thin one — no fallback.
+def test_search_filter_band_and_member_survive():
+    # A group typed only by P31 (no IDs, no occupations), and a
+    # person whose only music signal is a band membership (P463).
     hits = [
-        {"id": JAZZ["qid"], "label": "Steve Lacy",
-         "description": "American jazz saxophonist (1934-2004)"},
-        {"id": MODERN["qid"], "label": "Steve Lacy",
-         "description": "American singer, musician and record producer"},
-    ] + [{"id": f"Qnoise{i}", "label": "Steve Lacy", "description": ""}
-         for i in range(8)]
-    entities = {JAZZ["qid"]: _entity(JAZZ), MODERN["qid"]: _entity(MODERN)}
-    entities.update({f"Qnoise{i}": {"claims": {}} for i in range(8)})
-    cands = search_candidates_fast("Steve Lacy",
-                                   _SearchWikidata(hits, entities),
-                                   _ExplodingMusicBrainz())
-    by_qid = {c.qid: c for c in cands}
-    assert by_qid[MODERN["qid"]].spotify_id == MODERN["spotify"]
-    assert by_qid[JAZZ["qid"]].spotify_id == JAZZ["spotify"]
-    assert len(cands) == 10
+        {"id": "Qband", "label": "The Examples",
+         "description": "American rock band"},
+        {"id": "Qmember", "label": "Pat Example",
+         "description": "American musician"},
+        {"id": "Qother", "label": "Example",
+         "description": "software company"},
+    ]
+    entities = {
+        "Qband": _entity({"instance_of": ["Q215380"]}),   # musical group
+        "Qmember": _entity({"instance_of": ["Q5"],        # human
+                            "member_of": ["Qband"]}),
+        "Qother": _entity({"instance_of": ["Q4830453"]}),
+    }
+    cands = search_candidates_wikidata("example",
+                                       _SearchWikidata(hits, entities))
+    assert [c.qid for c in cands] == ["Qband", "Qmember"]
 
 
-def test_fast_search_falls_back_when_nothing_resolved():
-    wd = _SearchWikidata(
-        [{"id": "Qthin", "label": "Niche Act", "description": ""}],
-        {"Qthin": {"claims": {}}})
-    mb = _MergedMusicBrainz()
-    cands = search_candidates_fast("Niche Act", wd, mb)
-    assert mb.searched  # the merged search ran
-    niche = next(c for c in cands if c.mbid == "mb-niche")
-    assert niche.spotify_id == "spniche" and niche.type == "Group"
-
-
-def test_fast_search_fallback_failure_returns_wikidata_list():
-    # Nothing resolved, and the merged fallback itself fails
-    # (MusicBrainz busy — the weather fallbacks get invoked in):
-    # the Wikidata-only list is returned, not an exception.
-    wd = _SearchWikidata(
-        [{"id": "Qthin", "label": "Niche Act", "description": ""}],
-        {"Qthin": {"claims": {}}})
-    cands = search_candidates_fast("Niche Act", wd, _FailingMusicBrainz())
-    assert [c.qid for c in cands] == ["Qthin"]
-
-
-def test_fast_path_pick_is_a_sufficient_bundle():
-    cands = search_candidates_fast("Steve Lacy", _lacy_wikidata(),
-                                   _ExplodingMusicBrainz())
+def test_search_pick_is_a_sufficient_bundle():
+    cands = search_candidates_wikidata("Steve Lacy", _lacy_wikidata())
     modern = next(c for c in cands if c.qid == MODERN["qid"])
     bundle = resolve_bundle(modern.to_payload(), _lacy_wikidata(),
                             _ExplodingMusicBrainz())

@@ -2,10 +2,10 @@
 
   search   Artist picker candidates for a name: the full merged
            Wikidata + MusicBrainz search, never top-1. (The
-           GET /search endpoint is Wikidata-first and runs this
-           merged search only as its thin-result fallback; the
-           CLI prints the merged list because its cross-source
-           evidence is what the build command disambiguates on.)
+           GET /search endpoint runs the Wikidata-only search,
+           filtered to music entities; the CLI prints the merged
+           list because its cross-source evidence is what the
+           build command disambiguates on.)
   build    Full live list build for a name: the merged candidates
            are disambiguated by the recorded rules (the product
            flow lets the user pick instead), then the worker core
