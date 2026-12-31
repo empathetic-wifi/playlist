@@ -142,3 +142,15 @@ sam deploy --parameter-overrides \
 Without `DomainName`, the API answers at its execute-api URL
 (the stack's `ApiUrl` output); the frontend's config points at
 whichever base URL is live.
+
+## License
+
+MIT — see [LICENSE](LICENSE). Copyright (c) 2026 Samuel Stubbs and
+Empathetic Wifi Holdings, LLC.
+
+The licence covers this code only. It does not grant any right to use
+third-party services or data the code calls — Wikidata, MusicBrainz,
+Deezer, stats.fm, and TypeSafe (Jev) are each subject to their own
+terms, and anyone running this code supplies their own credentials
+and is responsible for complying with those terms. Project and
+company names used in this repository are not licensed as trademarks.
