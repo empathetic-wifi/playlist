@@ -18,8 +18,10 @@ LINK_TYPES = (
 class Track:
     id: str                                # Spotify track id when known, else a source-scoped id
     title: str
-    artist_ids: list[str] = field(default_factory=list)    # primary artist id(s) first
+    artist_ids: list[str] = field(default_factory=list)    # primary artist id(s) first (Spotify IDs)
     artist_names: list[str] = field(default_factory=list)
+    statsfm_id: int | None = None          # the track's stats.fm ID (its catalogue source)
+    link_kind: str = "track"               # track | search_fallback (no Spotify track ID known)
     album_id: str = ""
     album_name: str = ""
     album_type: str = ""                   # album | single | compilation | ep
@@ -27,10 +29,9 @@ class Track:
     track_number: int = 0
     duration_ms: int = 0
     isrc: str = ""
-    popularity: int | None = None          # Spotify 0-100; None = Spotify did not supply it
-                                           # (Personal-tier apps get no popularity field). The
-                                           # popularity provider may fill it from Deezer later.
-    image_url: str = ""                    # album cover art URL (closest to 300px), for the frontend
+    popularity: int | None = None          # Spotify 0-100 via stats.fm; None = no source supplied it
+                                           # (missing is neutral in the popularity math)
+    image_url: str = ""                    # album cover art URL, for the frontend
     spotify_url: str = ""                  # track's page on Spotify (attribution link-back)
     album_url: str = ""                    # album's page on Spotify (attribution link-back)
     explicit: bool = False
@@ -88,9 +89,10 @@ class Candidate:
 
 @dataclass
 class Pool:
-    seed_artist_id: str
+    seed_artist_id: str                    # the seed's Spotify artist ID
     seed_artist_name: str
-    seed_discography: list[Track] = field(default_factory=list)   # release order, album track order preserved
+    seed_ids: dict[str, Any] = field(default_factory=dict)  # per-source seed IDs:
+                                                            # {qid, mbid, spotify, statsfm}
     candidates: list[Candidate] = field(default_factory=list)     # deduped, non-seed tracks only
     artist_stats: dict[str, dict] = field(default_factory=dict)   # spotify artist id -> {popularity, followers}
     warnings: list[str] = field(default_factory=list)             # sources that failed/skipped during the build
@@ -101,7 +103,7 @@ class Pool:
         return {
             "seed_artist_id": self.seed_artist_id,
             "seed_artist_name": self.seed_artist_name,
-            "seed_discography": [t.to_dict() for t in self.seed_discography],
+            "seed_ids": self.seed_ids,
             "candidates": [c.to_dict() for c in self.candidates],
             "artist_stats": self.artist_stats,
             "warnings": self.warnings,
@@ -113,7 +115,7 @@ class Pool:
         return cls(
             seed_artist_id=d["seed_artist_id"],
             seed_artist_name=d["seed_artist_name"],
-            seed_discography=[Track.from_dict(t) for t in d.get("seed_discography", [])],
+            seed_ids=d.get("seed_ids", {}),
             candidates=[Candidate.from_dict(c) for c in d.get("candidates", [])],
             artist_stats=d.get("artist_stats", {}),
             warnings=d.get("warnings", []),

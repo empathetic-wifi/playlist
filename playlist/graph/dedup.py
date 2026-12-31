@@ -10,11 +10,12 @@ Different (separate recordings, keep all):
   - covers (same title, different primary artist)
   - remixes
 
-First pass is ISRC. Fallback is normalised primary artist + base
-title + duration (remasters carry new ISRCs, so ISRC alone is not
-enough). Live and remix variants carry their variant in the key, so
-they never merge with the studio recording or each other; covers
-differ by primary artist, so they never merge either.
+First pass is the stats.fm track ID (the same catalogue entry is
+the same track) and ISRC. Fallback is normalised primary artist +
+base title + duration (remasters carry new ISRCs, so ISRC alone is
+not enough). Live and remix variants carry their variant in the
+key, so they never merge with the studio recording or each other;
+covers differ by primary artist, so they never merge either.
 """
 from __future__ import annotations
 
@@ -78,6 +79,8 @@ def is_duplicate(a: Track, b: Track) -> bool:
     primary artist differs."""
     if variant_of(a) != variant_of(b):
         return False
+    if a.statsfm_id is not None and a.statsfm_id == b.statsfm_id:
+        return True
     if a.isrc and b.isrc and a.isrc == b.isrc:
         return True
     if _artist_key(a) != _artist_key(b) or base_title(a.title) != base_title(b.title):

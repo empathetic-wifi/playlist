@@ -5,12 +5,12 @@ significance override waives this penalty — that decision lives in
 scoring, which owns both inputs.
 
 Inputs arrive already resolved by graph.popularity_provider
-(Spotify first, Deezer fallback). A field that neither source
-supplied is None here and contributes 0 to the weighted sum —
-missing is neutral, exactly as an explicit 0 has always behaved in
-this function. When the follower count came from Deezer's nb_fan,
-the caller passes the Deezer log10 reference so the follower term
-saturates on the Deezer scale instead of the Spotify one.
+(stats.fm, which carries Spotify's popularity and follower
+numbers). A field stats.fm did not supply is None here and
+contributes 0 to the weighted sum — missing is neutral, exactly
+as an explicit 0 has always behaved in this function. A caller
+whose follower count runs on a different scale may pass its own
+log10 saturation reference.
 """
 from __future__ import annotations
 

@@ -18,7 +18,7 @@ from ..models import ScoredTrack
 
 
 def select_top(scored: list[ScoredTrack], cfg: dict) -> list[ScoredTrack]:
-    size = int(cfg["playlist"]["size"])
+    size = int(cfg["list"]["size"])
     if len(scored) <= size:
         return sorted(scored, key=lambda s: s.final_score, reverse=True)
     sel_cfg = cfg.get("selection", {})
