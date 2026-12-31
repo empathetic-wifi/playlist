@@ -29,6 +29,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Callable
 
+from .jev_client import JevError
 from .sources.wikidata import parse_identity, spotify_ids_from_url_rels
 
 _MUSIC_WORDS = ("singer", "songwriter", "musician", "rapper", "producer",
@@ -317,41 +318,135 @@ def disambiguate(candidates: list[Candidate],
     return chosen, rationale
 
 
-def resolve_bundle(picked: dict, wikidata, musicbrainz) -> dict:
+def _pick_stats(picked: dict) -> str:
+    """The pick-side catalogue evidence, in words: a Deezer pick
+    carries the entry's fan and album counts, and Jev judges
+    scale from them, so they are stated approximately. Empty
+    when the pick carried neither."""
+    parts = []
+    if picked.get("nb_fan") is not None:
+        parts.append(f"roughly {int(picked['nb_fan']):,} fans")
+    if picked.get("nb_album") is not None:
+        parts.append(f"roughly {int(picked['nb_album']):,} albums")
+    return " and ".join(parts)
+
+
+def _candidate_evidence(c: Candidate) -> str:
+    """One merged candidate as a judge would need it: the facts
+    the candidate already carries — description/disambiguation,
+    MusicBrainz type, life years, attesting sources. Nothing is
+    fetched or invented for the judging."""
+    bits = [f'"{c.name}"']
+    if c.description:
+        bits.append(f"— {c.description}")
+    facts = []
+    if c.type:
+        facts.append(f"type: {c.type}")
+    if c.born is not None:
+        facts.append(f"born {c.born}")
+    if c.died is not None:
+        facts.append(f"died {c.died}")
+    if c.sources:
+        facts.append("attested by " + " and ".join(sorted(c.sources)))
+    if facts:
+        bits.append("(" + "; ".join(facts) + ")")
+    return " ".join(bits)
+
+
+def _judge_same_name(picked: dict, matches: list[Candidate], jev) -> Candidate:
+    """Jev picks between same-name candidates for a name-only
+    (Deezer) pick: one Noul question per candidate, scored
+    independently in a single call, against the pick's catalogue
+    stats (the entry's fan/album counts are the only evidence
+    that separates two artists of one name — the higher-fan
+    Deezer entry is usually the act with the deeper catalogue
+    record). Highest score wins; a tie keeps merged-search
+    order. A missing answer is a Jev failure like any other —
+    the caller degrades to the merged-order first candidate."""
+    name = picked.get("name", "")
+    stats = _pick_stats(picked)
+    stats_clause = f" showing {stats}" if stats else ""
+    state_lines = [
+        f'A visitor picked the artist "{name}" from a streaming '
+        f"catalogue entry{stats_clause}. Several different artists "
+        "share this exact name; each candidate below is a different "
+        "one of them, attested by music databases.",
+    ]
+    questions: dict[str, dict] = {}
+    for i, c in enumerate(matches):
+        state_lines.append(f"Candidate {i}: {_candidate_evidence(c)}")
+        questions[f"c{i}"] = {
+            "type": "noul",
+            "instructions":
+                f"For candidate {i} only: a visitor picked the artist "
+                f'"{name}" from a streaming catalogue entry'
+                f"{stats_clause}. How likely is it that candidate {i} "
+                "is that same artist?",
+        }
+    answers = jev.ask("\n".join(state_lines), questions)["answers"]
+    best, best_score = None, None
+    for i, c in enumerate(matches):
+        key = f"c{i}"
+        if key not in answers:
+            raise JevError(f"Jev answer missing for {key}")
+        if best_score is None or answers[key] > best_score:
+            best, best_score = c, answers[key]
+    return best
+
+
+def resolve_bundle(picked: dict, wikidata, musicbrainz,
+                   jev=None, warnings: list[str] | None = None) -> dict:
     """Fill a picked candidate bundle {qid, mbid, spotify_id, name}
     out to everything the build needs, from whichever IDs the pick
     carried. The pick is the decision — this only completes its
     per-source IDs, it never re-picks.
 
     A Deezer pick carries no usable ID at all ({name, deezer_id,
-    nb_fan}: the Deezer ID is provenance, nothing downstream
-    reads it), so it starts from the name alone: the merged
-    candidate search resolves the name, and the first candidate
-    in the merged list's own order whose folded name equals the
-    pick's AND who carries an MBID or a Spotify ID becomes the
-    bundle. (An ID-less namesake resolves nothing — its Wikidata
-    entity, if any, attests no music ID, so there is nothing to
-    complete from.) The resolved candidate then flows through the
-    same completion below as an ID-carrying pick. No exact match,
-    no resolution: a ValueError fails the build's first stage
-    rather than guessing at a near-name."""
+    nb_fan, nb_album}: the Deezer ID is provenance, nothing
+    downstream reads it), so it starts from the name alone: the
+    merged candidate search resolves the name, and the candidates
+    whose folded name equals the pick's AND who carry an MBID or
+    a Spotify ID are the possible resolutions. (An ID-less
+    namesake resolves nothing — its Wikidata entity, if any,
+    attests no music ID, so there is nothing to complete from.)
+    Exactly one such candidate resolves directly. More than one
+    — genuine same-name twins — is a judgment, not an ordering:
+    when a Jev client is supplied, Jev judges which candidate
+    the pick means, from the pick's catalogue stats against each
+    candidate's attested facts (see _judge_same_name); merged
+    order alone would silently take whichever twin the search
+    ranked first. If the Jev call fails, the merged-order first
+    candidate is kept — the pre-judgment behaviour — and a
+    warning is appended to `warnings` when a list is supplied.
+    The resolved candidate then flows through the same completion
+    below as an ID-carrying pick. No exact match, no resolution:
+    a ValueError fails the build's first stage rather than
+    guessing at a near-name."""
     bundle = {"qid": picked.get("qid"), "mbid": picked.get("mbid"),
               "spotify_id": picked.get("spotify_id"),
               "name": picked.get("name", "")}
-    for extra in ("deezer_id", "nb_fan"):
+    for extra in ("deezer_id", "nb_fan", "nb_album"):
         if picked.get(extra) is not None:
             bundle[extra] = picked[extra]
     if not (bundle["qid"] or bundle["mbid"] or bundle["spotify_id"]):
-        match = None
-        for c in search_candidates(bundle["name"], wikidata, musicbrainz):
-            if (c.mbid or c.spotify_id) and \
-                    _normalize_name(c.name) == _normalize_name(bundle["name"]):
-                match = c
-                break
-        if match is None:
+        matches = [c for c in search_candidates(bundle["name"], wikidata,
+                                                musicbrainz)
+                   if (c.mbid or c.spotify_id)
+                   and _normalize_name(c.name) == _normalize_name(bundle["name"])]
+        if not matches:
             raise ValueError(
                 f"could not resolve artist name {bundle['name']!r}: "
                 "no exact-name candidate carrying a music-source ID")
+        match = matches[0]
+        if len(matches) > 1 and jev is not None:
+            try:
+                match = _judge_same_name(picked, matches, jev)
+            except JevError as e:
+                if warnings is not None:
+                    warnings.append(
+                        f"jev same-name disambiguation for "
+                        f"{bundle['name']!r} failed: {e}; kept the "
+                        "first merged candidate")
         bundle.update({"qid": match.qid, "mbid": match.mbid,
                        "spotify_id": match.spotify_id,
                        "name": match.name or bundle["name"]})

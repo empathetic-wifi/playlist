@@ -79,10 +79,15 @@ class Gathered:
 
 class GraphBuilder:
     def __init__(self, statsfm, musicbrainz, wikidata, cfg: dict | None = None,
-                 log=None):
+                 log=None, jev=None):
         self.statsfm = statsfm
         self.musicbrainz = musicbrainz
         self.wikidata = wikidata
+        # The Jev client is used at exactly one point: judging
+        # between same-name candidates when a name-only (Deezer)
+        # pick resolves (identity.resolve_bundle). None (CLI,
+        # tests) leaves merged-order resolution in place.
+        self.jev = jev
         self.cfg = cfg or {}
         # Optional event-log sink (the worker's job-record log):
         # a one-string callable, fed from state the build already
@@ -120,7 +125,8 @@ class GraphBuilder:
         warnings: list[str] = []
         counts = pop.new_counts()
         resolved = identity.resolve_bundle(bundle, self.wikidata,
-                                           self.musicbrainz)
+                                           self.musicbrainz,
+                                           jev=self.jev, warnings=warnings)
         g = Gathered(bundle=resolved, warnings=warnings, counts=counts)
         seed_name = resolved.get("name", "")
         seed_spotify = resolved.get("spotify_id")

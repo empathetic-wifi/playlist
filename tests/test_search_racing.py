@@ -7,6 +7,7 @@ import playlist.sources.deezer as deezer_mod
 from playlist.config import load_config
 from playlist.identity import (resolve_bundle, search_candidates_deezer,
                                search_candidates_wikidata)
+from playlist.jev_client import JevError
 from playlist.runs import LocalJobStore, new_job
 from playlist.sources.http import SourceError
 from playlist.worker import run_list_job
@@ -206,22 +207,24 @@ class _ResMusicBrainz:
         return {"id": mbid, "relations": rels}
 
 
-def _tenci_sources():
+def _tenci_sources(twin=True):
     """The Tenci shape: a Wikidata namesake whose entity attests
     nothing (merged first, carries no ID), and two MusicBrainz
     artists of the exact name, score-ranked — the real one first,
-    with the Spotify ID in its url-rels."""
+    with the Spotify ID in its url-rels. twin=False drops the
+    second MusicBrainz artist, leaving a single resolution."""
     wd = _ResWikidata(
         hits=[{"id": "Qtenci", "label": "Tenci",
                "description": "American indie rock band"}],
         entities={"Qtenci": _entity({})})
-    mb = _ResMusicBrainz(
-        artists=[{"id": "mb-tenci-real", "name": "Tenci", "score": 100,
-                  "type": "Group", "life-span": {"begin": "2019-01-01"}},
-                 {"id": "mb-tenci-other", "name": "Tenci", "score": 62,
-                  "type": "Person"}],
-        spotify_by_mbid={"mb-tenci-real": "sptencireal",
-                         "mb-tenci-other": "sptenciother"})
+    artists = [{"id": "mb-tenci-real", "name": "Tenci", "score": 100,
+                "type": "Group", "life-span": {"begin": "2019-01-01"}}]
+    spotify = {"mb-tenci-real": "sptencireal"}
+    if twin:
+        artists.append({"id": "mb-tenci-other", "name": "Tenci",
+                        "score": 62, "type": "Person"})
+        spotify["mb-tenci-other"] = "sptenciother"
+    mb = _ResMusicBrainz(artists=artists, spotify_by_mbid=spotify)
     return wd, mb
 
 
@@ -275,3 +278,85 @@ def test_deezer_pick_unresolvable_fails_the_job_at_stage_1(tmp_path):
     assert payload["stage"] == "gathering ties"
     assert "could not resolve artist name 'Nobody Real'" in payload["error"]
     assert store.read_job(key)["status"] == "failed"
+
+
+# ------------------------------------------------------------------
+# Same-name twins at resolution: Jev judges (Dec 31, 2026 ruling).
+# Merged order alone would silently take the first twin; with two
+# ID-carrying exact-name candidates, the pick's catalogue stats
+# go to Jev and the higher score wins.
+# ------------------------------------------------------------------
+
+class _ScoringJev:
+    """Answers the questions in order with the given scores and
+    records its calls."""
+
+    def __init__(self, scores):
+        self._scores = scores
+        self.calls = []
+
+    def ask(self, state, questions):
+        self.calls.append((state, questions))
+        return {"answers": {k: s for k, s in zip(questions, self._scores)},
+                "input_tokens": 10}
+
+
+class _ExplodingJev:
+    def ask(self, state, questions):
+        raise AssertionError("Jev must not be called")
+
+
+class _FailingJev:
+    def ask(self, state, questions):
+        raise JevError("jev is down")
+
+
+_TENCI_PICK = {"name": "Tenci", "deezer_id": 555,
+               "nb_fan": 45_000, "nb_album": 10}
+
+
+def test_deezer_pick_same_name_twins_are_judged_by_jev():
+    wd, mb = _tenci_sources()
+    jev = _ScoringJev([0.2, 0.9])
+    warnings = []
+    bundle = resolve_bundle(dict(_TENCI_PICK), wd, mb,
+                            jev=jev, warnings=warnings)
+    # Merged order puts mb-tenci-real first; Jev scored the
+    # second candidate higher, so the judgment — not the order —
+    # decides, and the winner's IDs complete as usual.
+    assert bundle["mbid"] == "mb-tenci-other"
+    assert bundle["spotify_id"] == "sptenciother"
+    assert len(jev.calls) == 1
+    assert warnings == []
+    # The pick's catalogue stats reached the judge, stated
+    # approximately.
+    state, questions = jev.calls[0]
+    assert "roughly 45,000 fans and roughly 10 albums" in state
+    assert len(questions) == 2
+    assert all(q["type"] == "noul" for q in questions.values())
+
+
+def test_deezer_pick_jev_tie_keeps_merged_order():
+    wd, mb = _tenci_sources()
+    bundle = resolve_bundle(dict(_TENCI_PICK), wd, mb,
+                            jev=_ScoringJev([0.5, 0.5]))
+    assert bundle["mbid"] == "mb-tenci-real"
+
+
+def test_deezer_pick_single_candidate_never_calls_jev():
+    wd, mb = _tenci_sources(twin=False)
+    bundle = resolve_bundle(dict(_TENCI_PICK), wd, mb,
+                            jev=_ExplodingJev())
+    assert bundle["mbid"] == "mb-tenci-real"
+    assert bundle["spotify_id"] == "sptencireal"
+
+
+def test_deezer_pick_jev_failure_keeps_first_and_warns():
+    wd, mb = _tenci_sources()
+    warnings = []
+    bundle = resolve_bundle(dict(_TENCI_PICK), wd, mb,
+                            jev=_FailingJev(), warnings=warnings)
+    assert bundle["mbid"] == "mb-tenci-real"
+    assert bundle["spotify_id"] == "sptencireal"
+    assert len(warnings) == 1
+    assert "jev same-name disambiguation for 'Tenci' failed" in warnings[0]

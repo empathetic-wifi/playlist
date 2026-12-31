@@ -136,7 +136,8 @@ def run_list_job(store, key: str, bundle: dict, cfg: dict, *,
     store.write_job(key, record)
     log = _JobLog(record, store, key)
     builder = GraphBuilder(statsfm=statsfm, musicbrainz=musicbrainz,
-                           wikidata=wikidata, cfg=cfg, log=log.emit)
+                           wikidata=wikidata, cfg=cfg, log=log.emit,
+                           jev=jev)
     try:
         mb0 = getattr(musicbrainz, "calls", 0)
         wd0 = getattr(wikidata, "calls", 0)

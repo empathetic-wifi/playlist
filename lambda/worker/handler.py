@@ -18,7 +18,7 @@
   POST /lists               -> 202 {"job_id": ...} — body is the
                                picked candidate bundle {qid, mbid,
                                spotify_id, name} or a Deezer pick
-                               {name, deezer_id, nb_fan}. Creates
+                               {name, deezer_id, nb_fan, nb_album}. Creates
                                the job record (status queued) and
                                starts the build by invoking this
                                same function asynchronously.
@@ -143,6 +143,7 @@ def _create_list(event):
               "spotify_id": body.get("spotify_id"),
               "deezer_id": body.get("deezer_id"),
               "nb_fan": body.get("nb_fan"),
+              "nb_album": body.get("nb_album"),
               "name": (body.get("name") or "").strip()}
     if not bundle["name"] or not (bundle["qid"] or bundle["mbid"]
                                   or bundle["spotify_id"]
