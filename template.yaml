@@ -1,279 +1,182 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  playlist — public artist-universe playlist generator.
-  SAM is the v1 infra choice so the repo stays single-language
-  (Python) with one template; see README.
+  imsoniche list-mode backend: one worker Lambda behind an HTTP API
+  (GET /search, POST /lists, GET /lists/{job_id}) and an S3 job
+  bucket whose lifecycle expires job records after a day. The only
+  secret is the TypeSafe API key, read at runtime from an SSM
+  SecureString named by parameter — the key value is not in this
+  template.
 
 Parameters:
   CorsAllowOrigin:
     Type: String
-    Default: "https://playlist.empatheticwifi.com"
-    Description: >
-      The single browser origin allowed to call the API (the hosted
-      frontend). MIRRORS api.cors_allow_origin in config.yaml — SAM
-      cannot read that YAML, so the value lives here as a parameter;
-      keep the two in step (tests/test_cors.py enforces it) and pass
-      the parameter explicitly at deploy time.
+    Default: "https://imsoniche.com"
+    Description: >-
+      The single origin allowed to call the API from a browser: the
+      hosted frontend. SAM cannot read config.yaml, so this parameter
+      MIRRORS config.yaml's api.cors_allow_origin — keep the two in
+      step; tests/test_cors.py fails if they drift apart.
+  TypeSafeApiKeyParamName:
+    Type: String
+    Default: "/empwifi/typesafe-api-key"
+    Description: >-
+      SSM SecureString holding the TypeSafe (Jev) API key — the
+      global Empathetic Wifi parameter. The worker reads it at
+      runtime (ssm:GetParameter, decryption on); the value itself
+      never appears in the template or the function's environment.
+  DomainName:
+    Type: String
+    Default: ""
+    Description: >-
+      Optional custom domain for the API (e.g. api.imsoniche.com).
+      Empty deploys without one: the API is then reachable at its
+      execute-api URL (see Outputs), which the frontend's config
+      points at. Setting it creates an ACM certificate (DNS
+      validation in the imsoniche.com Route 53 zone) and the alias
+      record.
+  HostedZoneId:
+    Type: String
+    Default: "Z00839831715L4QC9C1ZL"
+    Description: Route 53 hosted zone for imsoniche.com (used only when DomainName is set).
 
-Globals:
-  Function:
-    Runtime: python3.12
-    Timeout: 900
-    MemorySize: 1024
-    Environment:
-      Variables:
-        PLAYLIST_CONFIG: /var/task/config.yaml
-  Api:
-    # The frontend (playlist.empatheticwifi.com) calls this API
-    # cross-origin: GET /search, POST /universes (Content-Type:
-    # application/json), GET /universes/{artist_id}. Allow exactly
-    # that origin — never "*" — with the methods/headers it sends.
-    Cors:
-      AllowOrigin: !Sub "'${CorsAllowOrigin}'"
-      AllowMethods: "'GET,POST,OPTIONS'"
-      AllowHeaders: "'Content-Type'"
+Conditions:
+  CreateDomain: !Not [!Equals [!Ref DomainName, ""]]
 
 Resources:
-  PoolBucket:
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      # HTTP API CORS answers the browser preflight for the one
+      # allowed origin; real responses carry the same origin from
+      # the Lambda itself (playlist.responses reads config.yaml).
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref CorsAllowOrigin
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: [Content-Type]
+
+  JobBucket:
     Type: AWS::S3::Bucket
     Properties:
+      # Job records are transient build state: everything under
+      # jobs/ expires a day after it is written.
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireJobRecords
+            Prefix: jobs/
+            Status: Enabled
+            ExpirationInDays: 1
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: AES256
 
-  BuildQueue:
-    Type: AWS::SQS::Queue
-    Properties:
-      VisibilityTimeout: 960          # > graph builder timeout
-      MessageRetentionPeriod: 345600  # 4 days
-
-  # Secrets hold plain-string values, one credential per entry, so
-  # each rotates independently (the refresh token is re-written at
-  # every ~6-month re-consent without touching the client secret).
-  # Only their NAMES/ARNs are referenced here; no secret values
-  # appear in this template. The Spotify client ID is NOT a secret
-  # (it appears in OAuth authorize URLs) — it lives in config.yaml.
-  SpotifyClientSecret:
-    Type: AWS::SecretsManager::Secret
-    Properties:
-      Name: playlist/spotify-client-secret
-      Description: "imsoniche app client secret (plain string)"
-  SpotifyRefreshToken:
-    Type: AWS::SecretsManager::Secret
-    Properties:
-      Name: playlist/spotify-refresh-token
-      Description: "Operator Spotify refresh token (plain string); written by the OAuth exchange and re-written at each re-consent"
-  DiscogsToken:
-    Type: AWS::SecretsManager::Secret
-    Properties:
-      Name: playlist/discogs-token
-      Description: "Discogs personal access token (plain string)"
-  TypeSafeApiKey:
-    Type: AWS::SecretsManager::Secret
-    Properties:
-      Name: playlist/typesafe-api-key
-      Description: "TypeSafe (Jev) API key (plain string)"
-
-  RequestFunction:
+  WorkerFunction:
     Type: AWS::Serverless::Function
     Properties:
-      # CodeUri is the repo root (like the other functions): the
-      # handler imports playlist.runs to write the queued run record.
+      FunctionName: !Sub "${AWS::StackName}-worker"
+      # CodeUri is the repo root: the deployment package carries the
+      # playlist/ package and config.yaml, which the code reads at
+      # runtime (config lives in the repo, never in a database).
       CodeUri: .
-      Handler: lambda.request.handler.handler
+      Handler: lambda.worker.handler.handler
+      Runtime: python3.12
+      # A build is MusicBrainz-paced (1 req/s) plus Jev scoring;
+      # 15 minutes is the Lambda ceiling and the honest budget.
+      Timeout: 900
+      MemorySize: 1024
       Environment:
         Variables:
-          QUEUE_URL: !Ref BuildQueue
-          POOL_BUCKET: !Ref PoolBucket
-      Policies:
-        - SQSSendMessagePolicy:
-            QueueName: !GetAtt BuildQueue.QueueName
-        - Statement:   # write the "queued" run record the status endpoint polls
-            - Effect: Allow
-              Action:
-                - s3:PutObject
-                - s3:GetObject
-              Resource:
-                - !Sub "${PoolBucket.Arn}/runs/*"
-      Events:
-        CreateUniverse:
-          Type: Api
-          Properties:
-            Path: /universes
-            Method: post
-
-  StatusFunction:
-    Type: AWS::Serverless::Function
-    Properties:
-      CodeUri: .
-      Handler: lambda.status.handler.handler
-      Timeout: 30
-      MemorySize: 512
-      Environment:
-        Variables:
-          POOL_BUCKET: !Ref PoolBucket
-      Policies:
-        - S3ReadPolicy:
-            BucketName: !Ref PoolBucket
-      Events:
-        GetUniverse:
-          Type: Api
-          Properties:
-            Path: /universes/{artist_id}
-            Method: get
-
-  SearchFunction:
-    Type: AWS::Serverless::Function
-    Properties:
-      CodeUri: .
-      Handler: lambda.search.handler.handler
-      Timeout: 60
-      MemorySize: 512
-      Environment:
-        Variables:
-          SPOTIFY_CLIENT_SECRET_NAME: playlist/spotify-client-secret
-          SPOTIFY_REFRESH_TOKEN_NAME: playlist/spotify-refresh-token
-      Policies:
-        - Statement:
-            - Effect: Allow
-              Action: secretsmanager:GetSecretValue
-              Resource:
-                - !Ref SpotifyClientSecret
-                - !Ref SpotifyRefreshToken
-        - Statement:   # write back a rotated refresh token (SpotifyClient.from_credentials)
-            - Effect: Allow
-              Action: secretsmanager:PutSecretValue
-              Resource: !Ref SpotifyRefreshToken
-      Events:
-        SearchArtists:
-          Type: Api
-          Properties:
-            Path: /search
-            Method: get
-
-  GraphBuilderFunction:
-    Type: AWS::Serverless::Function
-    Properties:
-      CodeUri: .
-      Handler: lambda.graph_builder.handler.handler
-      Environment:
-        Variables:
-          POOL_BUCKET: !Ref PoolBucket
-          SCORER_FUNCTION_NAME: !Ref ScorerFunction
-          SPOTIFY_CLIENT_SECRET_NAME: playlist/spotify-client-secret
-          SPOTIFY_REFRESH_TOKEN_NAME: playlist/spotify-refresh-token
-          DISCOGS_TOKEN_NAME: playlist/discogs-token
+          PLAYLIST_CONFIG: /var/task/config.yaml
+          JOB_BUCKET: !Ref JobBucket
+          TYPESAFE_API_KEY_PARAM: !Ref TypeSafeApiKeyParamName
       Policies:
         - S3CrudPolicy:
-            BucketName: !Ref PoolBucket
-        - LambdaInvokePolicy:
-            FunctionName: !Ref ScorerFunction
+            BucketName: !Ref JobBucket
         - Statement:
+            # Read the TypeSafe key from its global SSM home.
             - Effect: Allow
-              Action: secretsmanager:GetSecretValue
-              Resource:
-                - !Ref SpotifyClientSecret
-                - !Ref SpotifyRefreshToken
-                - !Ref DiscogsToken
-        - Statement:   # write back a rotated refresh token (SpotifyClient.from_credentials)
+              Action: [ssm:GetParameter]
+              Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TypeSafeApiKeyParamName}"
+            # Start builds: the request path invokes this same
+            # function asynchronously.
             - Effect: Allow
-              Action: secretsmanager:PutSecretValue
-              Resource: !Ref SpotifyRefreshToken
+              Action: [lambda:InvokeFunction]
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-worker"
       Events:
-        BuildJob:
-          Type: SQS
+        Search:
+          Type: HttpApi
           Properties:
-            Queue: !GetAtt BuildQueue.Arn
-            BatchSize: 1
+            ApiId: !Ref HttpApi
+            Method: GET
+            Path: /search
+        CreateList:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Method: POST
+            Path: /lists
+        GetList:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Method: GET
+            Path: /lists/{job_id}
 
-  ScorerFunction:
-    Type: AWS::Serverless::Function
+  ApiCertificate:
+    Type: AWS::CertificateManager::Certificate
+    Condition: CreateDomain
     Properties:
-      CodeUri: .
-      Handler: lambda.scorer.handler.handler
-      Environment:
-        Variables:
-          POOL_BUCKET: !Ref PoolBucket
-          SPOTIFY_CLIENT_SECRET_NAME: playlist/spotify-client-secret
-          SPOTIFY_REFRESH_TOKEN_NAME: playlist/spotify-refresh-token
-          TYPESAFE_API_KEY_NAME: playlist/typesafe-api-key
-      Policies:
-        - S3CrudPolicy:               # read pools; write the playlist registry
-            BucketName: !Ref PoolBucket
-        - Statement:
-            - Effect: Allow
-              Action: secretsmanager:GetSecretValue
-              Resource:
-                - !Ref SpotifyClientSecret
-                - !Ref SpotifyRefreshToken
-                - !Ref TypeSafeApiKey
-        - Statement:   # write back a rotated refresh token (SpotifyClient.from_credentials)
-            - Effect: Allow
-              Action: secretsmanager:PutSecretValue
-              Resource: !Ref SpotifyRefreshToken
+      DomainName: !Ref DomainName
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !Ref DomainName
+          HostedZoneId: !Ref HostedZoneId
 
-  # CORS on API Gateway's OWN error responses too: without these,
-  # a 4XX/5XX generated by API Gateway itself (bad path, throttling,
-  # a Lambda 502) reaches the browser with no Access-Control-Allow-
-  # Origin header, so the frontend sees an opaque CORS failure
-  # instead of the real error.
-  GatewayResponse4XX:
-    Type: AWS::ApiGateway::GatewayResponse
+  ApiDomainName:
+    Type: AWS::ApiGatewayV2::DomainName
+    Condition: CreateDomain
     Properties:
-      RestApiId: !Ref ServerlessRestApi
-      ResponseType: DEFAULT_4XX
-      ResponseParameters:
-        gatewayresponse.header.Access-Control-Allow-Origin: !Sub "'${CorsAllowOrigin}'"
-  GatewayResponse5XX:
-    Type: AWS::ApiGateway::GatewayResponse
-    Properties:
-      RestApiId: !Ref ServerlessRestApi
-      ResponseType: DEFAULT_5XX
-      ResponseParameters:
-        gatewayresponse.header.Access-Control-Allow-Origin: !Sub "'${CorsAllowOrigin}'"
+      DomainName: !Ref DomainName
+      DomainNameConfigurations:
+        - CertificateArn: !Ref ApiCertificate
+          EndpointType: REGIONAL
 
-  # Log retention: 30 days on every function's log group. SAM does
-  # not set retention by default (groups otherwise never expire);
-  # explicit LogGroup resources are the reliable way to pin it.
-  RequestLogGroup:
-    Type: AWS::Logs::LogGroup
+  ApiMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    Condition: CreateDomain
+    DependsOn: ApiDomainName
     Properties:
-      LogGroupName: !Sub "/aws/lambda/${RequestFunction}"
-      RetentionInDays: 30
-  StatusLogGroup:
-    Type: AWS::Logs::LogGroup
+      DomainName: !Ref DomainName
+      ApiId: !Ref HttpApi
+      Stage: $default
+
+  ApiAliasRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: CreateDomain
     Properties:
-      LogGroupName: !Sub "/aws/lambda/${StatusFunction}"
-      RetentionInDays: 30
-  SearchLogGroup:
-    Type: AWS::Logs::LogGroup
-    Properties:
-      LogGroupName: !Sub "/aws/lambda/${SearchFunction}"
-      RetentionInDays: 30
-  GraphBuilderLogGroup:
-    Type: AWS::Logs::LogGroup
-    Properties:
-      LogGroupName: !Sub "/aws/lambda/${GraphBuilderFunction}"
-      RetentionInDays: 30
-  ScorerLogGroup:
-    Type: AWS::Logs::LogGroup
-    Properties:
-      LogGroupName: !Sub "/aws/lambda/${ScorerFunction}"
-      RetentionInDays: 30
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref DomainName
+      Type: A
+      AliasTarget:
+        HostedZoneId: !GetAtt ApiDomainName.RegionalHostedZoneId
+        DNSName: !GetAtt ApiDomainName.RegionalDomainName
 
 Outputs:
   ApiUrl:
-    Description: "POST /universes endpoint"
-    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/universes"
-  StatusUrl:
-    Description: "GET /universes/{artist_id} run-status endpoint"
-    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/universes"
-  SearchUrl:
-    Description: "GET /search artist picker endpoint"
-    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/search"
-  PoolBucketName:
-    Value: !Ref PoolBucket
-  BuildQueueUrl:
-    Value: !Ref BuildQueue
+    Description: Base URL of the HTTP API (execute-api form)
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  CustomDomainUrl:
+    Condition: CreateDomain
+    Description: Custom-domain base URL of the API
+    Value: !Sub "https://${DomainName}"
+  JobBucketName:
+    Value: !Ref JobBucket
+  WorkerFunctionName:
+    Value: !Ref WorkerFunction
