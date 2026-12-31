@@ -3,10 +3,11 @@
   GET  /search?q=<name>     -> {"candidates": [...]} — artist
                                candidates, Wikidata-first (the
                                merged Wikidata + MusicBrainz search
-                               runs only when the Wikidata result
-                               is thin: fewer than the configured
-                               minimum of its candidates carrying
-                               an MBID or Spotify ID). The visitor
+                               runs only when no Wikidata candidate
+                               carries an MBID or Spotify ID — a name
+                               Wikidata doesn't know at all — and a
+                               failure there degrades to the
+                               Wikidata-only list). The visitor
                                picks one. The pick is the identity
                                decision: nothing downstream re-picks.
   POST /lists               -> 202 {"job_id": ...} — body is the
@@ -105,7 +106,7 @@ def _search(event):
     limit = max(1, min(limit, 25))
     from playlist.identity import search_candidates_fast
     clients = _source_clients(cfg)
-    min_resolved = int(cfg.get("search", {}).get("fast_min_resolved", 3))
+    min_resolved = int(cfg.get("search", {}).get("fast_min_resolved", 1))
     candidates = search_candidates_fast(q, clients["wikidata"],
                                         clients["musicbrainz"], limit=limit,
                                         min_resolved=min_resolved)
