@@ -45,10 +45,16 @@ GET  /lists/{job_id}  ◀──      │         ties → stats.fm tracks
   visitor's pick is the identity decision. An ID-carrying pick
   carries its IDs into the build; a Deezer pick is a name only,
   and the build's first stage resolves it through the merged
-  Wikidata+MusicBrainz candidate search (first exact-name match
-  carrying a music-source ID, in merged order) and the usual
-  crosswalk completion — an unresolvable name fails the job at
-  that stage, with the reason on the record.
+  Wikidata+MusicBrainz candidate search (the exact-name matches
+  carrying a music-source ID) and the usual crosswalk
+  completion — an unresolvable name fails the job at that
+  stage, with the reason on the record. When more than one
+  exact-name candidate carries an ID — same-name twins — Jev
+  judges which one the pick means, from the pick's catalogue
+  stats (fans, albums) against each candidate's description,
+  type and years; a single candidate never triggers the call,
+  and a failed Jev call keeps the first merged candidate, with
+  a warning on the record.
 - **Build** runs asynchronously in the same Lambda. Stages, each
   timed and counted on the job record: *gathering ties* (the
   picked bundle is completed from Wikidata/MusicBrainz; the tie
