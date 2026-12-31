@@ -1,10 +1,14 @@
 """The list-mode worker Lambda: one function behind the whole API.
 
-  GET  /search?q=<name>     -> {"candidates": [...]} — merged
-                               Wikidata + MusicBrainz artist
-                               candidates; the visitor picks one.
-                               The pick is the identity decision:
-                               nothing downstream re-picks.
+  GET  /search?q=<name>     -> {"candidates": [...]} — artist
+                               candidates, Wikidata-first (the
+                               merged Wikidata + MusicBrainz search
+                               runs only when the Wikidata result
+                               is thin: fewer than the configured
+                               minimum of its candidates carrying
+                               an MBID or Spotify ID). The visitor
+                               picks one. The pick is the identity
+                               decision: nothing downstream re-picks.
   POST /lists               -> 202 {"job_id": ...} — body is the
                                picked candidate bundle {qid, mbid,
                                spotify_id, name}. Creates the job
@@ -99,10 +103,12 @@ def _search(event):
         except (TypeError, ValueError):
             return respond(400, {"error": "'limit' must be an integer"})
     limit = max(1, min(limit, 25))
-    from playlist.identity import search_candidates
+    from playlist.identity import search_candidates_fast
     clients = _source_clients(cfg)
-    candidates = search_candidates(q, clients["wikidata"],
-                                   clients["musicbrainz"], limit=limit)
+    min_resolved = int(cfg.get("search", {}).get("fast_min_resolved", 3))
+    candidates = search_candidates_fast(q, clients["wikidata"],
+                                        clients["musicbrainz"], limit=limit,
+                                        min_resolved=min_resolved)
     return respond(200, {"candidates": [c.to_payload() for c in candidates]})
 
 
