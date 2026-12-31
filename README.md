@@ -25,10 +25,11 @@ GET  /lists/{job_id}  ◀──      │         ties → stats.fm tracks
 - **Search** is Wikidata-first: the candidate list (name,
   description, life dates, and the source IDs Wikidata carries)
   comes from two Wikidata calls, with no MusicBrainz work on the
-  critical path. When the Wikidata result is thin — fewer than
-  `search.fast_min_resolved` of its candidates carrying a
-  MusicBrainz or Spotify ID, the niche-artist failure mode — the
-  merged Wikidata + MusicBrainz search runs as the fallback.
+  critical path. The merged Wikidata + MusicBrainz search runs
+  as the fallback only when no Wikidata candidate carries a
+  MusicBrainz or Spotify ID — a name Wikidata doesn't know at
+  all, the niche-artist failure mode — and if that fallback
+  fails, the Wikidata-only list is returned rather than an error.
   Candidates are never auto-picked: same-name artists are the
   normal case (two Steve Lacys, both with Spotify IDs), so the
   visitor's pick is the identity decision, and the build request

@@ -1,6 +1,6 @@
 """Latency fixes (Dec 31, 2026): crosswalk-after-cap, the
 Wikidata Retry-After cap, right-sized MusicBrainz retry profiles,
-and the Wikidata-first /search with its thin-result fallback.
+and the Wikidata-first /search with its not-known-at-all fallback.
 Fakes only, no network."""
 import playlist.sources.musicbrainz as mb_mod
 import playlist.sources.wikidata as wd_mod
@@ -230,6 +230,16 @@ class _MergedMusicBrainz:
             {"url": {"resource": "https://open.spotify.com/artist/spniche"}}]}
 
 
+class _FailingMusicBrainz:
+    """The merged search's MusicBrainz side, in 503 weather."""
+
+    def search_artists(self, name, limit=10):
+        raise SourceError("MusicBrainz gave up: 503 storm")
+
+    def artist_full(self, mbid, **kwargs):
+        raise SourceError("MusicBrainz gave up: 503 storm")
+
+
 def _lacy_wikidata():
     hits = [
         {"id": JAZZ["qid"], "label": "Steve Lacy",
@@ -259,7 +269,30 @@ def test_fast_search_wikidata_only_when_resolved_enough():
     assert by_qid[JAZZ["qid"]].spotify_id == JAZZ["spotify"]
 
 
-def test_fast_search_falls_back_when_wikidata_is_thin():
+def test_fast_search_two_resolved_candidates_stay_on_fast_path():
+    # The deployed "steve lacy" shape: a full hit list where only
+    # the two real artists carry IDs and the rest is noise (books,
+    # discography and disambiguation pages). Two resolved is a
+    # good Wikidata result, not a thin one — no fallback.
+    hits = [
+        {"id": JAZZ["qid"], "label": "Steve Lacy",
+         "description": "American jazz saxophonist (1934-2004)"},
+        {"id": MODERN["qid"], "label": "Steve Lacy",
+         "description": "American singer, musician and record producer"},
+    ] + [{"id": f"Qnoise{i}", "label": "Steve Lacy", "description": ""}
+         for i in range(8)]
+    entities = {JAZZ["qid"]: _entity(JAZZ), MODERN["qid"]: _entity(MODERN)}
+    entities.update({f"Qnoise{i}": {"claims": {}} for i in range(8)})
+    cands = search_candidates_fast("Steve Lacy",
+                                   _SearchWikidata(hits, entities),
+                                   _ExplodingMusicBrainz())
+    by_qid = {c.qid: c for c in cands}
+    assert by_qid[MODERN["qid"]].spotify_id == MODERN["spotify"]
+    assert by_qid[JAZZ["qid"]].spotify_id == JAZZ["spotify"]
+    assert len(cands) == 10
+
+
+def test_fast_search_falls_back_when_nothing_resolved():
     wd = _SearchWikidata(
         [{"id": "Qthin", "label": "Niche Act", "description": ""}],
         {"Qthin": {"claims": {}}})
@@ -268,6 +301,17 @@ def test_fast_search_falls_back_when_wikidata_is_thin():
     assert mb.searched  # the merged search ran
     niche = next(c for c in cands if c.mbid == "mb-niche")
     assert niche.spotify_id == "spniche" and niche.type == "Group"
+
+
+def test_fast_search_fallback_failure_returns_wikidata_list():
+    # Nothing resolved, and the merged fallback itself fails
+    # (MusicBrainz busy — the weather fallbacks get invoked in):
+    # the Wikidata-only list is returned, not an exception.
+    wd = _SearchWikidata(
+        [{"id": "Qthin", "label": "Niche Act", "description": ""}],
+        {"Qthin": {"claims": {}}})
+    cands = search_candidates_fast("Niche Act", wd, _FailingMusicBrainz())
+    assert [c.qid for c in cands] == ["Qthin"]
 
 
 def test_fast_path_pick_is_a_sufficient_bundle():

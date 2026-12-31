@@ -14,14 +14,15 @@ user picks. disambiguate() applies the same evidence mechanically
 (batch tooling, tests) with its rationale recorded.
 
 /search runs Wikidata-first (search_candidates_fast): the merged
-search above is its fallback for names Wikidata covers thinly,
-and the direct entry point for the CLI and bundle resolution.
+search above is its fallback for a name Wikidata doesn't know at
+all, and the direct entry point for the CLI and bundle resolution.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Callable
 
+from .sources.http import SourceError
 from .sources.wikidata import parse_identity, spotify_ids_from_url_rels
 
 _MUSIC_WORDS = ("singer", "songwriter", "musician", "rapper", "producer",
@@ -157,9 +158,9 @@ def search_candidates(name: str, wikidata, musicbrainz,
 
     This is the slow, complete search (measured ~16s against
     ~1.6s for the Wikidata-only list): /search uses it only as the
-    fallback for a thin Wikidata result (search_candidates_fast);
-    the CLI and bundle resolution use it directly, where the
-    cross-source evidence is the point."""
+    fallback for a name Wikidata doesn't know at all
+    (search_candidates_fast); the CLI and bundle resolution use
+    it directly, where the cross-source evidence is the point."""
     wd_hits, wd_entities = _wikidata_side(name, wikidata, limit)
     mb_artists = musicbrainz.search_artists(name, limit=limit)
     mb_spotify: dict[str, list[str]] = {}
@@ -189,33 +190,42 @@ def search_candidates_wikidata(name: str, wikidata,
 
 # How many candidates must carry an MBID or a Spotify ID before
 # the Wikidata-only list is trusted on its own (see
-# search_candidates_fast). Below this, the name is one Wikidata
-# covers thinly — the measured failure mode is the niche artist
-# with no Wikidata entity at all — and the merged search runs.
-FAST_SEARCH_MIN_RESOLVED = 3
+# search_candidates_fast). The fallback exists for names Wikidata
+# doesn't know at all — the niche artist with no Wikidata entity,
+# resolved count 0. One or two resolved candidates is a good
+# result, not a thin one: the rest of a typical hit list is
+# books, discography pages and disambiguation noise. Default 1.
+FAST_SEARCH_MIN_RESOLVED = 1
 
 
 def search_candidates_fast(name: str, wikidata, musicbrainz,
                            limit: int = 10,
                            min_resolved: int = FAST_SEARCH_MIN_RESOLVED
                            ) -> list[Candidate]:
-    """/search's search: Wikidata-first, MusicBrainz only on a
-    demonstrably thin Wikidata result.
+    """/search's search: Wikidata-first, MusicBrainz only when
+    Wikidata doesn't know the name at all.
 
-    The fast path returns the Wikidata-only list when at least
-    `min_resolved` of its candidates carry an MBID or a Spotify
-    ID — evidence Wikidata actually knows these artists. Below
-    that, it falls back to the full merged search_candidates
-    (which re-runs the two fast Wikidata calls; they are cheap,
-    and keeping the merged path self-contained is worth more than
-    the saved round-trips). A pick from the fast path is a
+    The fast path returns the Wikidata-only list whenever at
+    least `min_resolved` (default 1) of its candidates carry an
+    MBID or a Spotify ID. Below that — no resolved candidate, or
+    an empty list — it falls back to the full merged
+    search_candidates (which re-runs the two fast Wikidata
+    calls; they are cheap, and keeping the merged path
+    self-contained is worth more than the saved round-trips).
+    The fallback is non-fatal: if the merged search raises
+    SourceError (MusicBrainz busy — the weather the fallback
+    gets invoked in), the Wikidata-only list is returned rather
+    than failing the search. A pick from the fast path is a
     sufficient bundle: build stage 1 (resolve_bundle) re-resolves
     from whichever of qid / mbid / spotify_id the pick carried."""
     cands = search_candidates_wikidata(name, wikidata, limit=limit)
     resolved = sum(1 for c in cands if c.mbid or c.spotify_id)
     if resolved >= min_resolved:
         return cands
-    return search_candidates(name, wikidata, musicbrainz, limit=limit)
+    try:
+        return search_candidates(name, wikidata, musicbrainz, limit=limit)
+    except SourceError:
+        return cands
 
 
 def disambiguate(candidates: list[Candidate],
