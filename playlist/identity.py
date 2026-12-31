@@ -13,16 +13,15 @@ The product flow shows the candidate list to the user and the
 user picks. disambiguate() applies the same evidence mechanically
 (batch tooling, tests) with its rationale recorded.
 
-/search runs Wikidata-first (search_candidates_fast): the merged
-search above is its fallback for a name Wikidata doesn't know at
-all, and the direct entry point for the CLI and bundle resolution.
+/search runs the Wikidata-only search (search_candidates_wikidata),
+which keeps only candidates carrying a music-source ID. The merged
+search is the direct entry point for the CLI and bundle resolution.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .sources.http import SourceError
 from .sources.wikidata import parse_identity, spotify_ids_from_url_rels
 
 _MUSIC_WORDS = ("singer", "songwriter", "musician", "rapper", "producer",
@@ -157,10 +156,9 @@ def search_candidates(name: str, wikidata, musicbrainz,
     they are capped.
 
     This is the slow, complete search (measured ~16s against
-    ~1.6s for the Wikidata-only list): /search uses it only as the
-    fallback for a name Wikidata doesn't know at all
-    (search_candidates_fast); the CLI and bundle resolution use
-    it directly, where the cross-source evidence is the point."""
+    ~1.6s for the Wikidata-only list): the CLI and bundle
+    resolution use it directly, where the cross-source evidence
+    is the point."""
     wd_hits, wd_entities = _wikidata_side(name, wikidata, limit)
     mb_artists = musicbrainz.search_artists(name, limit=limit)
     mb_spotify: dict[str, list[str]] = {}
@@ -178,54 +176,22 @@ def search_candidates(name: str, wikidata, musicbrainz,
 
 def search_candidates_wikidata(name: str, wikidata,
                                limit: int = 10) -> list[Candidate]:
-    """The Wikidata-only candidate list: name hits merged with
+    """/search's candidate list: Wikidata name hits merged with
     their identity claims (description, life dates, P434 MBID,
-    P1902 Spotify ID). No MusicBrainz calls at all — two Wikidata
-    calls total. Candidates carry no MusicBrainz `type` and no
-    search score; the picker renders name, description and dates,
-    which all come from Wikidata."""
+    P1902 Spotify ID), keeping only the candidates that carry a
+    music-source ID — an MBID or a Spotify artist ID. No
+    MusicBrainz calls at all: two Wikidata calls total.
+
+    The ID is the whole test. A candidate Wikidata cannot tie to
+    a music database is not a candidate, however musical its
+    description reads; an unknown or non-artist name returns an
+    empty list, which is correct behaviour, not a failure state.
+    Candidates carry no MusicBrainz `type` and no search score;
+    the picker renders name, description and dates, which all
+    come from Wikidata."""
     wd_hits, wd_entities = _wikidata_side(name, wikidata, limit)
-    return merge_candidates(wd_hits, wd_entities, [], {})
-
-
-# How many candidates must carry an MBID or a Spotify ID before
-# the Wikidata-only list is trusted on its own (see
-# search_candidates_fast). The fallback exists for names Wikidata
-# doesn't know at all — the niche artist with no Wikidata entity,
-# resolved count 0. One or two resolved candidates is a good
-# result, not a thin one: the rest of a typical hit list is
-# books, discography pages and disambiguation noise. Default 1.
-FAST_SEARCH_MIN_RESOLVED = 1
-
-
-def search_candidates_fast(name: str, wikidata, musicbrainz,
-                           limit: int = 10,
-                           min_resolved: int = FAST_SEARCH_MIN_RESOLVED
-                           ) -> list[Candidate]:
-    """/search's search: Wikidata-first, MusicBrainz only when
-    Wikidata doesn't know the name at all.
-
-    The fast path returns the Wikidata-only list whenever at
-    least `min_resolved` (default 1) of its candidates carry an
-    MBID or a Spotify ID. Below that — no resolved candidate, or
-    an empty list — it falls back to the full merged
-    search_candidates (which re-runs the two fast Wikidata
-    calls; they are cheap, and keeping the merged path
-    self-contained is worth more than the saved round-trips).
-    The fallback is non-fatal: if the merged search raises
-    SourceError (MusicBrainz busy — the weather the fallback
-    gets invoked in), the Wikidata-only list is returned rather
-    than failing the search. A pick from the fast path is a
-    sufficient bundle: build stage 1 (resolve_bundle) re-resolves
-    from whichever of qid / mbid / spotify_id the pick carried."""
-    cands = search_candidates_wikidata(name, wikidata, limit=limit)
-    resolved = sum(1 for c in cands if c.mbid or c.spotify_id)
-    if resolved >= min_resolved:
-        return cands
-    try:
-        return search_candidates(name, wikidata, musicbrainz, limit=limit)
-    except SourceError:
-        return cands
+    cands = merge_candidates(wd_hits, wd_entities, [], {})
+    return [c for c in cands if c.mbid or c.spotify_id]
 
 
 def disambiguate(candidates: list[Candidate],
