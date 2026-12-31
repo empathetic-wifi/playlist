@@ -179,7 +179,9 @@ def _run_build(event):
     clients = _source_clients(cfg)
     clients["jev"] = _jev(cfg)
     run_list_job(_store(), job_key(event["job_id"]), event.get("bundle") or {},
-                 cfg, **clients)
+                 cfg, statsfm=clients["statsfm"],
+                 musicbrainz=clients["musicbrainz"],
+                 wikidata=clients["wikidata"], jev=clients["jev"])
     return {"ok": True}
 
 
