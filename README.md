@@ -58,9 +58,9 @@ answers, and where each answer goes (full rubric:
 ```mermaid
 flowchart LR
     S["Track info"] --> J["Jev — jev-1.16.0, batched 100 tracks per call"]:::jev
-    J --> Q1["related — is this track specifically relevant to understanding the seed artist and their musical universe, rather than generically similar music?"]:::jev
-    J --> Q2["new — would this track expand the taste of a listener who likes the seed artist: a discovery, not something already absorbed?"]:::jev
-    J --> Q3["is_significant — influential, genre-changing, era- or artist-defining, regardless of commercial success or lack thereof?"]:::jev
+    J --> Q1["related — Is this track specifically relevant to understanding the seed artist and their musical universe, through the people who made it and its connection to the seed artist, rather than being generically similar music?"]:::jev
+    J --> Q2["new — Would this track expand the music taste of an average listener who likes the seed artist — a discovery for them rather than something they have already absorbed?"]:::jev
+    J --> Q3["is_significant — Is this track significant in the sense of being influential, genre-changing, era-defining, or artist-defining — regardless of commercial success or lack thereof?"]:::jev
     Q1 --> A1["related — probability, 0 to 1"]
     Q2 --> A2["new — probability, 0 to 1"]
     Q3 --> A3["is_significant — probability, 0 to 1"]
