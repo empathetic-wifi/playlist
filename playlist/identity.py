@@ -367,7 +367,7 @@ def _judge_same_name(picked: dict, matches: list[Candidate], jev) -> Candidate:
     stats = _pick_stats(picked)
     stats_clause = f" showing {stats}" if stats else ""
     state_lines = [
-        f'A visitor picked the artist "{name}" from a streaming '
+        f'A user picked the artist "{name}" from a streaming '
         f"catalogue entry{stats_clause}. Several different artists "
         "share this exact name; each candidate below is a different "
         "one of them, attested by music databases.",
@@ -378,7 +378,7 @@ def _judge_same_name(picked: dict, matches: list[Candidate], jev) -> Candidate:
         questions[f"c{i}"] = {
             "type": "noul",
             "instructions":
-                f"For candidate {i} only: a visitor picked the artist "
+                f"For candidate {i} only: a user picked the artist "
                 f'"{name}" from a streaming catalogue entry'
                 f"{stats_clause}. How likely is it that candidate {i} "
                 "is that same artist?",

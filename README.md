@@ -1,6 +1,6 @@
 # playlist — the imsoniche backend
 
-The backend for imsoniche.com. A visitor types an artist name,
+The backend for imsoniche.com. A user types an artist name,
 picks the right artist from the candidates, and gets back a
 scored list of 20 tracks from that artist's musical universe —
 tracks by the artists connected to them through credits,
@@ -22,11 +22,11 @@ Search — getting to the right artist:
 
 ```mermaid
 flowchart LR
-    A["Visitor types an artist name"] --> B["GET /search — Wikidata"]
+    A["User types an artist name"] --> B["GET /search — Wikidata"]
     A --> C["GET /search/deezer — Deezer"]
     B --> D["Merged candidate list"]
     C --> D
-    D --> E["Visitor picks a candidate"]
+    D --> E["User picks a candidate"]
 ```
 
 Artist resolution — turning the pick into one identified artist:
@@ -105,7 +105,7 @@ a day.
 | Stage | What happens |
 | --- | --- |
 | Search | Two legs race; the frontend merges them. Wikidata leg: 50 name hits netted to candidates carrying a MusicBrainz ID (P434) or Spotify artist ID (P1902), capped at 10 — no ID, no candidate. Deezer leg: one artist search netted to name matches, same-name shells collapsed to the highest fan count, capped at 10; a failed Deezer call contributes an empty list. Deezer order leads the merged list; a name both legs return keeps the Wikidata row at the Deezer row's position. |
-| Pick | The visitor's pick is the identity decision; candidates are never auto-picked. An ID-carrying pick carries its IDs into the build. |
+| Pick | The user's pick is the identity decision; candidates are never auto-picked. An ID-carrying pick carries its IDs into the build. |
 | Resolve | Deezer picks only: the name resolves through the merged Wikidata+MusicBrainz candidate search and crosswalk completion. Same-name twins (more than one exact-name candidate with an ID) go to Jev, judging from the pick's fan/album counts against each candidate's description, type, and years; a single candidate never triggers the call, and a failed Jev call keeps the first candidate with a warning on the record. An unresolvable name fails the job here, with the reason on the record. |
 | Gather | The picked bundle is completed from Wikidata/MusicBrainz; the tie graph is collected from MusicBrainz relationships; the strongest tied artists are converted to Spotify IDs through the Wikidata batch crosswalk. |
 | Pool | The strongest tied artists are resolved on stats.fm and their top tracks fetched in parallel, deduped by recording. |
