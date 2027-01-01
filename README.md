@@ -87,17 +87,19 @@ flowchart LR
     classDef jev fill:#EB5297,color:#111111,stroke:#111111
 ```
 
-Key — "Track info" is the state rendered for each track:
+Key — "Track info," the state rendered for each track:
 
-- The seed artist.
-- The candidate track: title, artists, release date, album.
-- The tie summary: each tie fact — person, roles, link
-  types, provenance.
-- The independent tie count: distinct people linking this
-  track's artists to the seed.
-- The guidelines: independent ties accumulate; several
-  roles by one person are one strong tie; significance is
-  never commercial success alone.
+```mermaid
+flowchart LR
+    subgraph KEY["Track info"]
+        direction LR
+        K1["Seed artist"]
+        K2["Candidate track — title, artists, release date, album"]
+        K3["Tie summary — each tie fact: person, roles, link types, provenance"]
+        K4["Independent tie count — distinct people linking this track's artists to the seed"]
+        K5["Guidelines — independent ties accumulate; several roles by one person are one strong tie; significance is never commercial success alone"]
+    end
+```
 
 One worker Lambda runs the whole API; a build runs
 asynchronously in that same Lambda (it invokes itself). The
