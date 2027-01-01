@@ -18,23 +18,31 @@ the optional custom domain was not taken — which is the
 
 ## Flow
 
+Search — getting to the right artist:
+
 ```mermaid
-flowchart TD
-    A["Visitor types an artist name"] --> B["GET /search — Wikidata leg"]
-    A --> C["GET /search/deezer — Deezer leg"]
+flowchart LR
+    A["Visitor types an artist name"] --> B["Wikidata leg"]
+    A --> C["Deezer leg"]
     B --> D["Merged candidate list"]
     C --> D
-    D --> E{"Visitor picks a candidate"}
-    E -->|"ID-carrying pick"| F["Gather ties — MusicBrainz"]
-    E -->|"Deezer pick, name only"| G["Resolve identity — merged Wikidata + MusicBrainz search"]
-    G -->|"Same-name twins"| H["Jev judges which artist the pick means"]
-    G --> F
-    H --> F
-    F --> I["Crosswalk — strongest tied artists to Spotify IDs, via Wikidata"]
-    I --> J["Pool — top tracks per tied artist, via stats.fm"]
-    J --> K["Score every pool track — Jev"]
-    K --> L["Selection — popularity math, significance override, caps and floors"]
-    L --> M["Scored list of 20 tracks"]
+    D --> E["Visitor picks a candidate"]
+```
+
+Build — what the pick sets in motion:
+
+```mermaid
+flowchart LR
+    A{"The pick"} -->|"ID-carrying"| B["Gather ties — MusicBrainz"]
+    A -->|"Deezer pick, name only"| C["Resolve identity — merged Wikidata + MusicBrainz search"]
+    C -->|"Same-name twins"| D["Jev judges which artist the pick means"]
+    C --> B
+    D --> B
+    B --> E["Crosswalk — strongest tied artists to Spotify IDs, via Wikidata"]
+    E --> F["Pool — top tracks per tied artist, via stats.fm"]
+    F --> G["Score every pool track — Jev"]
+    G --> H["Selection — popularity math, significance override, caps and floors"]
+    H --> I["Scored list of 20 tracks"]
 ```
 
 One worker Lambda runs the whole API; a build runs
