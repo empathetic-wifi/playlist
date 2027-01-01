@@ -22,8 +22,8 @@ Search — getting to the right artist:
 
 ```mermaid
 flowchart LR
-    A["Visitor types an artist name"] --> B["Wikidata leg"]
-    A --> C["Deezer leg"]
+    A["Visitor types an artist name"] --> B["GET /search — Wikidata"]
+    A --> C["GET /search/deezer — Deezer"]
     B --> D["Merged candidate list"]
     C --> D
     D --> E["Visitor picks a candidate"]
