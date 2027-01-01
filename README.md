@@ -68,9 +68,9 @@ flowchart LR
     classDef jev fill:#EB5297,color:#111111,stroke:#111111
 ```
 
-Zoom — the Jev scoring call. Not a flow: a panel. What Jev
-sees, the three questions it answers, and where each answer
-goes (full rubric: `playlist/scoring/rubric.md`):
+Zoom — the Jev scoring call: what Jev sees, the three
+questions it answers, and where each answer goes (full
+rubric: `playlist/scoring/rubric.md`):
 
 ```mermaid
 flowchart LR
