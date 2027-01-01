@@ -29,20 +29,28 @@ flowchart LR
     D --> E["Visitor picks a candidate"]
 ```
 
-Build — what the pick sets in motion:
+Artist resolution — turning the pick into one identified artist:
 
 ```mermaid
 flowchart LR
-    A{"The pick"} -->|"ID-carrying"| B["Gather ties — MusicBrainz"]
-    A -->|"Deezer pick, name only"| C["Resolve identity — merged Wikidata + MusicBrainz search"]
-    C -->|"Same-name twins"| D["Jev judges which artist the pick means"]
-    C --> B
-    D --> B
-    B --> E["Crosswalk — strongest tied artists to Spotify IDs, via Wikidata"]
-    E --> F["Pool — top tracks per tied artist, via stats.fm"]
-    F --> G["Score every pool track — Jev"]
-    G --> H["Selection — popularity math, significance override, caps and floors"]
-    H --> I["Scored list of 20 tracks"]
+    A{"The pick"} -->|"Carries IDs"| B["Resolved artist bundle"]
+    A -->|"Deezer pick, name only"| C["Merged Wikidata + MusicBrainz candidate search"]
+    C -->|"No exact-name match with an ID"| D["Job fails, reason on the record"]
+    C -->|"One match"| B
+    C -->|"Same-name twins"| E["Jev judges which artist the pick means"]
+    E --> B
+```
+
+Build — ties through to the list:
+
+```mermaid
+flowchart LR
+    A["Resolved artist bundle"] --> B["Gather ties — MusicBrainz"]
+    B --> C["Crosswalk — strongest tied artists to Spotify IDs, via Wikidata"]
+    C --> D["Pool — top tracks per tied artist, via stats.fm"]
+    D --> E["Score every pool track — Jev"]
+    E --> F["Selection — popularity math, significance override, caps and floors"]
+    F --> G["Scored list of 20 tracks"]
 ```
 
 One worker Lambda runs the whole API; a build runs
