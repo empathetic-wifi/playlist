@@ -26,7 +26,7 @@ flowchart LR
     A --> C["GET results from Deezer"]
     B --> D["Merged candidate list"]
     C --> D
-    D --> E["User picks a candidate"]
+    D --> E["User picks an artist"]
 ```
 
 Artist resolution — turning the pick into one identified artist:
