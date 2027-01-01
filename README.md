@@ -7,6 +7,10 @@ tracks by the artists connected to them through credits,
 collaborations, and shared work, alongside the artist's own
 discography. Each track links out to Spotify.
 
+Frontend: [empathetic-wifi/imsoniche](https://github.com/empathetic-wifi/imsoniche)
+— the page at [imsoniche.com](https://imsoniche.com) that calls
+this API.
+
 **Status: live.** This stack is deployed (stack `playlist`,
 us-east-1) and serves imsoniche.com at its execute-api URL —
 the optional custom domain was not taken — which is the
@@ -34,7 +38,7 @@ GET  /lists/{job_id}  ◀──      │         ties → stats.fm tracks
   behind the hits — capped at 10. That ID is the whole test: a
   candidate Wikidata cannot tie to a music database is not a
   candidate, and an unknown or non-artist name returns an empty
-  list, which is correct behaviour, not a failure state. The
+  list, which is correct behavior, not a failure state. The
   *Deezer leg* is discovery: one Deezer artist search netted to
   the entries whose name matches the query as a name (Deezer
   appends similar-artist filler that never does), same-name
@@ -152,7 +156,7 @@ whichever base URL is live.
 MIT — see [LICENSE](LICENSE). Copyright (c) 2026 Samuel Stubbs and
 Empathetic Wifi Holdings, LLC.
 
-The licence covers this code only. It does not grant any right to use
+The license covers this code only. It does not grant any right to use
 third-party services or data the code calls — Wikidata, MusicBrainz,
 Deezer, stats.fm, and TypeSafe (Jev) are each subject to their own
 terms, and anyone running this code supplies their own credentials
