@@ -51,26 +51,9 @@ flowchart LR
     C --> D["Pool — top tracks per tied artist, via stats.fm"]
 ```
 
-Scoring and selection — where the 20 are decided:
-
-```mermaid
-flowchart LR
-    A["Pool track"] --> B["Jev — three Nouls per track: related, new, is_significant"]:::jev
-    A --> D["Popularity penalty — track popularity, artist popularity, followers, via stats.fm"]
-    B --> C["Base score — 0.6 × related + 0.4 × new"]
-    B --> E{"is_significant at 0.7 or above"}
-    C --> F["Final score — base × (1 − penalty)"]
-    D --> F
-    E -->|"Yes: penalty waived"| F
-    F --> G["Ranked by final score"]
-    G --> H["Selection — credit-type floors first, per-artist cap, then fill by score"]
-    H --> I["Scored list of 20 tracks"]
-    classDef jev fill:#EB5297,color:#111111,stroke:#111111
-```
-
-Zoom — the Jev scoring call: what Jev sees, the three
-questions it answers, and where each answer goes (full
-rubric: `playlist/scoring/rubric.md`):
+Jev scoring — what Jev sees, the three questions it
+answers, and where each answer goes (full rubric:
+`playlist/scoring/rubric.md`):
 
 ```mermaid
 flowchart LR
@@ -99,6 +82,23 @@ flowchart LR
         K4["Independent tie count — distinct people linking this track's artists to the seed"]
         K5["Guidelines — independent ties accumulate; several roles by one person are one strong tie; significance is never commercial success alone"]
     end
+```
+
+Scoring and selection — where the 20 are decided:
+
+```mermaid
+flowchart LR
+    A["Pool track"] --> B["Jev — three Nouls per track: related, new, is_significant"]:::jev
+    A --> D["Popularity penalty — track popularity, artist popularity, followers, via stats.fm"]
+    B --> C["Base score — 0.6 × related + 0.4 × new"]
+    B --> E{"is_significant at 0.7 or above"}
+    C --> F["Final score — base × (1 − penalty)"]
+    D --> F
+    E -->|"Yes: penalty waived"| F
+    F --> G["Ranked by final score"]
+    G --> H["Selection — credit-type floors first, per-artist cap, then fill by score"]
+    H --> I["Scored list of 20 tracks"]
+    classDef jev fill:#EB5297,color:#111111,stroke:#111111
 ```
 
 One worker Lambda runs the whole API; a build runs
