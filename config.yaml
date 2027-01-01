@@ -39,7 +39,9 @@ scoring:
   weight_related: 0.6            # TUNABLE: Jev "related" score weight
   weight_new: 0.4                # TUNABLE: Jev "new" (taste-expansion) score weight
   concurrency: 8                 # parallel Jev calls
-  batch_size: 25                 # tracks per batched Jev call; a failed block falls back to
+  batch_size: 100                # tracks per batched Jev call — the pool caps at 100, so the
+                                 # whole pool is scored in one call, every track in context.
+                                 # A failed block falls back to
                                  # per-track calls for its tracks. 1 disables batching.
                                  # (Transport retries live in the Jev client itself.)
 

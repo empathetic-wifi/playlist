@@ -57,7 +57,7 @@ answers, and where each answer goes (full rubric:
 
 ```mermaid
 flowchart LR
-    S["Track info"] --> J["Jev — jev-1.16.0, batched 25 tracks per call"]:::jev
+    S["Track info"] --> J["Jev — jev-1.16.0, batched 100 tracks per call"]:::jev
     J --> Q1["related — is this track specifically relevant to understanding the seed artist and their musical universe, rather than generically similar music?"]:::jev
     J --> Q2["new — would this track expand the taste of a listener who likes the seed artist: a discovery, not something already absorbed?"]:::jev
     J --> Q3["is_significant — influential, genre-changing, era- or artist-defining, regardless of commercial success or lack thereof?"]:::jev
@@ -117,7 +117,7 @@ a day.
 | Deezer | Discovery search | Artist search only: name-matched, fan-deduped candidates carrying no cross-source ID. Unauthenticated with a browser user agent; any failure returns an empty list. |
 | MusicBrainz | Tie graph | Artist/recording/work relationships: memberships, collaborations, credits, samples, covers. Paced at exactly 1 req/s; lookups carry the full relationship bundle; collections browsed at limit=100. Retries: critical calls get 5 attempts with total backoff capped at 20s; the crosswalk's per-artist fallback gets 2 attempts and one short sleep. |
 | stats.fm | Tracks + popularity | Top tracks per artist with Spotify track IDs and ISRCs, fetched in parallel; Spotify popularity and follower counts for the penalty math. Makes no identity decisions. |
-| TypeSafe (Jev) | Judgment | Four Nouls in total, on `jev-1.16.0`. Scoring: three per track — `related`, `new`, `is_significant` — batched 25 tracks per call. Identity: a fourth, same-artist, for same-name twins at pick time. Everything else is arithmetic in code. |
+| TypeSafe (Jev) | Judgment | Four Nouls in total, on `jev-1.16.0`. Scoring: three per track — `related`, `new`, `is_significant` — batched 100 tracks per call. Identity: a fourth, same-artist, for same-name twins at pick time. Everything else is arithmetic in code. |
 
 Records carry Wikidata QIDs, MusicBrainz MBIDs, Spotify IDs,
 and ISRCs side by side. Every search and build re-resolves
