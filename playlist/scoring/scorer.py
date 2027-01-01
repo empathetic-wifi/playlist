@@ -7,7 +7,7 @@ final = base * (1 - penalty), where
     threshold and the override is enabled, in which case penalty = 0.
 
 Jev calls are BATCHED: candidates are grouped into blocks of
-scoring.batch_size (config, default 25) and each block goes in one
+scoring.batch_size (config, default 100) and each block goes in one
 Jev call — the same rubric, the same per-track tie facts, with one
 question set per track keyed t<i>_related / t<i>_new /
 t<i>_is_significant. A block that fails (or answers incompletely)
