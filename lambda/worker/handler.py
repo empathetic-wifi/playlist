@@ -4,7 +4,7 @@
                                candidates carrying a music-source
                                ID (MusicBrainz or Spotify artist);
                                names with none return an empty
-                               list, by design. The visitor picks
+                               list, by design. The user picks
                                one. The pick is the identity
                                decision: nothing downstream re-picks.
   GET  /search/deezer?q=    -> {"candidates": [...]} — the Deezer
