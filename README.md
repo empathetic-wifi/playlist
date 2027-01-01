@@ -9,6 +9,11 @@ discography. Each track links out to Spotify. The backend creates
 no playlists and holds no Spotify credentials: there is no Spotify
 API integration anywhere in it.
 
+**Status: live.** This stack is deployed (stack `playlist`,
+us-east-1) and serves imsoniche.com at its execute-api URL —
+the optional custom domain was not taken — which is the
+`api_base_url` in the frontend's `config.js`.
+
 ## How it works
 
 ```
@@ -66,11 +71,12 @@ GET  /lists/{job_id}  ◀──      │         ties → stats.fm tracks
   deduped by recording), *scoring* (every pool track is scored by
   Jev and the selection arithmetic picks the 20).
 - **Status** is the job record itself: `status`, current `stage`,
-  `stage_timings` (elapsed seconds per finished stage) and
+  `stage_timings` (elapsed seconds per finished stage),
   `stage_stats` (per-stage call counts — MusicBrainz, Wikidata,
-  stats.fm, and Jev calls/batches with the model name). The
-  frontend polls it every 500 ms and shows the stage and the
-  finished stages' times while the build runs.
+  stats.fm, and Jev calls/batches with the model name), and a
+  rolling `log` of build events. The frontend polls it every
+  500 ms and shows the stage, the finished stages' times, and
+  the log's last five lines while the build runs.
 - **Sharing** is a text blob the visitor's browser builds from the
   finished list and sends through the system share sheet. The
   backend stores nothing for sharing; job records are build state
@@ -84,7 +90,7 @@ GET  /lists/{job_id}  ◀──      │         ties → stats.fm tracks
 | Deezer | Discovery search | Artist search only: name-matched, fan-deduped candidates carrying no cross-source ID — identity is resolved at pick time, inside the build. Unauthenticated with a browser UA; any failure returns an empty list and the leg contributes nothing. |
 | MusicBrainz | Tie graph | Artist/recording/work relationships: memberships, collaborations, credits, samples, covers. Paced at exactly 1 req/s; lookups carry the full relationship bundle; collections browsed at limit=100. Never used for popularity. Retries are right-sized per call: critical calls get 5 attempts with total backoff capped at 20s; the crosswalk's per-artist fallback gets 2 attempts and one short sleep. |
 | stats.fm | Tracks + popularity | Top tracks per artist with Spotify track IDs and ISRCs, fetched in parallel; Spotify popularity and follower counts for the penalty math. Makes no identity decisions. |
-| TypeSafe (Jev) | Judgment | Three Nouls per track — `related`, `new`, `is_significant` — batched 25 tracks per call on `jev-1.16.0`. Everything else is arithmetic in code (see `playlist/scoring/rubric.md`). |
+| TypeSafe (Jev) | Judgment | Four Nouls in total. Scoring: three per track — `related`, `new`, `is_significant` — batched 25 tracks per call on `jev-1.16.0`. Identity: a fourth, same-artist, judges same-name twins at pick time only (see Search, above). Everything else is arithmetic in code (see `playlist/scoring/rubric.md`). |
 
 Per-source IDs only: records carry Wikidata QIDs, MusicBrainz
 MBIDs, Spotify IDs, and ISRCs side by side. There is no crosswalk
