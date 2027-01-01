@@ -68,6 +68,33 @@ flowchart LR
     classDef jev fill:#EB5297,color:#111111,stroke:#111111
 ```
 
+Zoom — the Jev scoring call. Not a flow: a panel. What Jev
+sees, the three questions it answers, and where each answer
+goes (full rubric: `playlist/scoring/rubric.md`):
+
+```mermaid
+flowchart LR
+    subgraph IN["State — rendered per track"]
+        direction TB
+        S1["Seed artist"]
+        S2["Candidate track — title, artists, release date, album"]
+        S3["Tie summary — each tie fact: person, roles, link types, provenance"]
+        S4["Independent tie count — distinct people linking this track's artists to the seed"]
+        S5["Guidelines — independent ties accumulate; several roles by one person are one strong tie; significance is never commercial success alone"]
+    end
+    IN --> J["Jev — jev-1.16.0, batched 25 tracks per call"]:::jev
+    J --> Q1["related — is this track specifically relevant to understanding the seed artist and their musical universe, rather than generically similar music?"]:::jev
+    J --> Q2["new — would this track expand the taste of a listener who likes the seed artist: a discovery, not something already absorbed?"]:::jev
+    J --> Q3["is_significant — influential, genre-changing, era- or artist-defining, rather than merely commercially successful?"]:::jev
+    Q1 --> A1["related — probability, 0 to 1"]
+    Q2 --> A2["new — probability, 0 to 1"]
+    Q3 --> A3["is_significant — probability, 0 to 1"]
+    A1 --> U1["Into the base score"]
+    A2 --> U1
+    A3 --> U2["Into the significance waiver"]
+    classDef jev fill:#EB5297,color:#111111,stroke:#111111
+```
+
 One worker Lambda runs the whole API; a build runs
 asynchronously in that same Lambda (it invokes itself). The
 frontend polls the job record every 500 ms — current stage,
