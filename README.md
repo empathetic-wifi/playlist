@@ -88,7 +88,7 @@ flowchart LR
     D --> F
     E -->|"Yes: penalty waived"| F
     F --> G["Ranked by final score"]
-    G --> H["Selection — credit-type floors first, per-artist cap, then fill by score"]
+    G --> H["Selection — credit-type floors first, per-artist cap, then fill by score; the cap yields rather than shrink the list"]
     H --> I["Scored list of 20 tracks"]
     classDef jev fill:#EB5297,color:#111111,stroke:#111111
 ```
