@@ -42,16 +42,29 @@ flowchart LR
     classDef jev fill:#EB5297,color:#111111,stroke:#111111
 ```
 
-Build — ties through to the list:
+Track candidate generation — from the resolved artist to the pool:
 
 ```mermaid
 flowchart LR
     A["Resolved artist bundle"] --> B["Gather ties — MusicBrainz"]
     B --> C["Crosswalk — strongest tied artists to Spotify IDs, via Wikidata"]
     C --> D["Pool — top tracks per tied artist, via stats.fm"]
-    D --> E["Score every pool track — Jev"]:::jev
-    E --> F["Selection — popularity math, significance override, caps and floors"]
-    F --> G["Scored list of 20 tracks"]
+```
+
+Scoring and selection — where the 20 are decided:
+
+```mermaid
+flowchart LR
+    A["Pool track"] --> B["Jev — three Nouls per track: related, new, is_significant"]:::jev
+    A --> D["Popularity penalty — track popularity, artist popularity, followers, via stats.fm"]
+    B --> C["Base score — 0.6 × related + 0.4 × new"]
+    B --> E{"is_significant at 0.7 or above"}
+    C --> F["Final score — base × (1 − penalty)"]
+    D --> F
+    E -->|"Yes: penalty waived"| F
+    F --> G["Ranked by final score"]
+    G --> H["Selection — credit-type floors first, per-artist cap, then fill by score"]
+    H --> I["Scored list of 20 tracks"]
     classDef jev fill:#EB5297,color:#111111,stroke:#111111
 ```
 
