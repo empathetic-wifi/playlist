@@ -41,14 +41,14 @@ QUESTIONS = {
             "artist — a discovery for them rather than something they have already absorbed?"},
     "is_significant": {"type": "noul", "instructions":
                        "Is this track significant in the sense of being influential, genre-changing, "
-                       "era-defining, or artist-defining — rather than merely commercially successful?"},
+                       "era-defining, or artist-defining — regardless of commercial success or lack thereof?"},
 }
 
 GUIDELINES = (
     "Guidelines: multiple independent ties (different people) accumulate — a track linked "
     "through several people is more embedded in the seed's universe. One person holding "
     "several roles on a single connection is one strong tie, not several ties. "
-    "Significance is never commercial success alone."
+    "Significance is judged regardless of commercial success or lack thereof."
 )
 
 
