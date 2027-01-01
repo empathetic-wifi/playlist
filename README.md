@@ -72,17 +72,9 @@ flowchart LR
 
 Key — "Track info," the state rendered for each track:
 
-```mermaid
-flowchart LR
-    subgraph KEY["Track info"]
-        direction LR
-        K1["Seed artist"]
-        K2["Candidate track — title, artists, release date, album"]
-        K3["Tie summary — each tie fact: person, roles, link types, provenance"]
-        K4["Independent tie count — distinct people linking this track's artists to the seed"]
-        K5["Guidelines — independent ties accumulate; several roles by one person are one strong tie; significance is never commercial success alone"]
-    end
-```
+| Seed artist | Candidate track | Tie summary | Independent tie count | Guidelines |
+| --- | --- | --- | --- | --- |
+| The artist the user picked | Title, artists, release date, album | Each tie fact: person, roles, link types, provenance | Distinct people linking this track's artists to the seed | Independent ties accumulate; several roles by one person are one strong tie; significance is never commercial success alone |
 
 Scoring and selection — where the 20 are decided:
 
