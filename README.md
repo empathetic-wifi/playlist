@@ -37,8 +37,9 @@ flowchart LR
     A -->|"Deezer pick, name only"| C["Merged Wikidata + MusicBrainz candidate search"]
     C -->|"No exact-name match with an ID"| D["Job fails, reason on the record"]
     C -->|"One match"| B
-    C -->|"Same-name twins"| E["Jev judges which artist the pick means"]
+    C -->|"Same-name twins"| E["Jev judges which artist the pick means"]:::jev
     E --> B
+    classDef jev fill:#EB5297,color:#111111,stroke:#111111
 ```
 
 Build — ties through to the list:
@@ -48,9 +49,10 @@ flowchart LR
     A["Resolved artist bundle"] --> B["Gather ties — MusicBrainz"]
     B --> C["Crosswalk — strongest tied artists to Spotify IDs, via Wikidata"]
     C --> D["Pool — top tracks per tied artist, via stats.fm"]
-    D --> E["Score every pool track — Jev"]
+    D --> E["Score every pool track — Jev"]:::jev
     E --> F["Selection — popularity math, significance override, caps and floors"]
     F --> G["Scored list of 20 tracks"]
+    classDef jev fill:#EB5297,color:#111111,stroke:#111111
 ```
 
 One worker Lambda runs the whole API; a build runs
