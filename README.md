@@ -147,7 +147,7 @@ from the sources.
   by the `TypeSafeApiKeyParamName` parameter (default
   `/empwifi/typesafe-api-key`).
 - `config.yaml` — every tunable (weights, caps, floors, pacing,
-  model pin). Config lives in the repo, never in a database.
+  model pin).
 - `tests/` — unit tests over fake clients; no network.
 
 ## Local runs
