@@ -203,7 +203,7 @@ def search_candidates_wikidata(name: str, wikidata,
     The ID is the whole test. A candidate Wikidata cannot tie to
     a music database is not a candidate, however musical its
     description reads; an unknown or non-artist name returns an
-    empty list, which is correct behaviour, not a failure state.
+    empty list, which is correct behavior, not a failure state.
     Candidates carry no MusicBrainz `type` and no search score;
     the picker renders name, description and dates, which all
     come from Wikidata.
@@ -416,7 +416,7 @@ def resolve_bundle(picked: dict, wikidata, musicbrainz,
     candidate's attested facts (see _judge_same_name); merged
     order alone would silently take whichever twin the search
     ranked first. If the Jev call fails, the merged-order first
-    candidate is kept — the pre-judgment behaviour — and a
+    candidate is kept — the pre-judgment behavior — and a
     warning is appended to `warnings` when a list is supplied.
     The resolved candidate then flows through the same completion
     below as an ID-carrying pick. No exact match, no resolution:
