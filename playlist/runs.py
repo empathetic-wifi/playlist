@@ -31,7 +31,7 @@ style feed under the stage label.
 
 Job records are build state only. The bucket lifecycle expires
 them after a day; nothing in a record is kept for sharing — the
-shareable artefact is the text blob the visitor's browser builds
+shareable artifact is the text blob the visitor's browser builds
 from the finished list it is already showing.
 """
 from __future__ import annotations
