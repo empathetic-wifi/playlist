@@ -16,87 +16,55 @@ us-east-1) and serves imsoniche.com at its execute-api URL —
 the optional custom domain was not taken — which is the
 `api_base_url` in the frontend's `config.js`.
 
-## How it works
+## Flow
 
+```mermaid
+flowchart TD
+    A["Visitor types an artist name"] --> B["GET /search — Wikidata leg"]
+    A --> C["GET /search/deezer — Deezer leg"]
+    B --> D["Merged candidate list"]
+    C --> D
+    D --> E{"Visitor picks a candidate"}
+    E -->|"ID-carrying pick"| F["Gather ties — MusicBrainz"]
+    E -->|"Deezer pick, name only"| G["Resolve identity — merged Wikidata + MusicBrainz search"]
+    G -->|"Same-name twins"| H["Jev judges which artist the pick means"]
+    G --> F
+    H --> F
+    F --> I["Crosswalk — strongest tied artists to Spotify IDs, via Wikidata"]
+    I --> J["Pool — top tracks per tied artist, via stats.fm"]
+    J --> K["Score every pool track — Jev"]
+    K --> L["Selection — popularity math, significance override, caps and floors"]
+    L --> M["Scored list of 20 tracks"]
 ```
-browser (imsoniche.com)          this repo
-─────────────────────────        ────────────────────────────────
-GET  /search?q=            ──▶   one worker Lambda
-GET  /search/deezer?q=     ──▶   │  search: two racing legs —
-POST /lists  {picked           │  Wikidata (ID-verified) +
-              candidate}       │  Deezer (discovery)
-                               │  build:  identity → MusicBrainz
-GET  /lists/{job_id}  ◀──      │         ties → stats.fm tracks
-  (polled every 500 ms)        │         → Jev scoring → top 20
-                               └  job records in S3 (expire in 1 day)
-```
 
-- **Search** races two legs; the frontend merges what they
-  return. The *Wikidata leg* fetches 50 name hits and nets them
-  to the candidates carrying a music-source ID — a MusicBrainz
-  ID (P434) or a Spotify artist ID (P1902) from the entity batch
-  behind the hits — capped at 10. That ID is the whole test: a
-  candidate Wikidata cannot tie to a music database is not a
-  candidate, and an unknown or non-artist name returns an empty
-  list, which is correct behavior, not a failure state. The
-  *Deezer leg* is discovery: one Deezer artist search netted to
-  the entries whose name matches the query as a name (Deezer
-  appends similar-artist filler that never does), same-name
-  shells collapsed to the highest fan count, capped at 10; a
-  failed Deezer call contributes an empty list. In the merged
-  picker the Deezer order leads; a name both legs return keeps
-  the Wikidata row — IDs, description, years — at the Deezer
-  row's position.
-  Candidates are never auto-picked: same-name artists are the
-  normal case (two Steve Lacys, both with Spotify IDs), so the
-  visitor's pick is the identity decision. An ID-carrying pick
-  carries its IDs into the build; a Deezer pick is a name only,
-  and the build's first stage resolves it through the merged
-  Wikidata+MusicBrainz candidate search (the exact-name matches
-  carrying a music-source ID) and the usual crosswalk
-  completion — an unresolvable name fails the job at that
-  stage, with the reason on the record. When more than one
-  exact-name candidate carries an ID — same-name twins — Jev
-  judges which one the pick means, from the pick's catalogue
-  stats (fans, albums) against each candidate's description,
-  type and years; a single candidate never triggers the call,
-  and a failed Jev call keeps the first merged candidate, with
-  a warning on the record.
-- **Build** runs asynchronously in the same Lambda. Stages, each
-  timed and counted on the job record: *gathering ties* (the
-  picked bundle is completed from Wikidata/MusicBrainz; the tie
-  graph is collected from MusicBrainz relationships; the
-  strongest tied artists — the ones the pool will use — are
-  converted to Spotify IDs through the Wikidata batch
-  crosswalk), *building pool* (the strongest tied artists are
-  resolved on stats.fm and their top tracks fetched in parallel,
-  deduped by recording), *scoring* (every pool track is scored by
-  Jev and the selection arithmetic picks the 20).
-- **Status** is the job record itself: `status`, current `stage`,
-  `stage_timings` (elapsed seconds per finished stage),
-  `stage_stats` (per-stage call counts — MusicBrainz, Wikidata,
-  stats.fm, and Jev calls/batches with the model name), and a
-  rolling `log` of build events. The frontend polls it every
-  500 ms and shows the stage, the finished stages' times, and
-  the log's last five lines while the build runs.
-- **Sharing** is a text blob the visitor's browser builds from the
-  finished list and sends through the system share sheet. The
-  backend stores nothing for sharing; job records are build state
-  and expire after a day.
+One worker Lambda runs the whole API; a build runs
+asynchronously in that same Lambda (it invokes itself). The
+frontend polls the job record every 500 ms — current stage,
+finished stages' times, last five lines of the record's
+rolling `log`. Job records are build state and expire after
+a day.
 
-## Sources, and what each is for
+| Stage | What happens |
+| --- | --- |
+| Search | Two legs race; the frontend merges them. Wikidata leg: 50 name hits netted to candidates carrying a MusicBrainz ID (P434) or Spotify artist ID (P1902), capped at 10 — no ID, no candidate. Deezer leg: one artist search netted to name matches, same-name shells collapsed to the highest fan count, capped at 10; a failed Deezer call contributes an empty list. Deezer order leads the merged list; a name both legs return keeps the Wikidata row at the Deezer row's position. |
+| Pick | The visitor's pick is the identity decision; candidates are never auto-picked. An ID-carrying pick carries its IDs into the build. |
+| Resolve | Deezer picks only: the name resolves through the merged Wikidata+MusicBrainz candidate search and crosswalk completion. Same-name twins (more than one exact-name candidate with an ID) go to Jev, judging from the pick's fan/album counts against each candidate's description, type, and years; a single candidate never triggers the call, and a failed Jev call keeps the first candidate with a warning on the record. An unresolvable name fails the job here, with the reason on the record. |
+| Gather | The picked bundle is completed from Wikidata/MusicBrainz; the tie graph is collected from MusicBrainz relationships; the strongest tied artists are converted to Spotify IDs through the Wikidata batch crosswalk. |
+| Pool | The strongest tied artists are resolved on stats.fm and their top tracks fetched in parallel, deduped by recording. |
+| Score + select | Every pool track is scored by Jev; popularity math, the significance override, and the caps/floors arithmetic in `playlist/scoring/rubric.md` and `config.yaml` pick the 20. |
+
+## Sources
 
 | Source | Job | Notes |
 | --- | --- | --- |
-| Wikidata | Identity + ID crosswalk | Candidate descriptions/life dates; P1902 (Spotify ID) and P434 (MusicBrainz ID) claims; SPARQL batch converts up to 50 MBIDs per query. A 429 Retry-After longer than 30s is treated as failure, never slept out — the caller falls back instead. |
-| Deezer | Discovery search | Artist search only: name-matched, fan-deduped candidates carrying no cross-source ID — identity is resolved at pick time, inside the build. Unauthenticated with a browser UA; any failure returns an empty list and the leg contributes nothing. |
-| MusicBrainz | Tie graph | Artist/recording/work relationships: memberships, collaborations, credits, samples, covers. Paced at exactly 1 req/s; lookups carry the full relationship bundle; collections browsed at limit=100. Never used for popularity. Retries are right-sized per call: critical calls get 5 attempts with total backoff capped at 20s; the crosswalk's per-artist fallback gets 2 attempts and one short sleep. |
+| Wikidata | Identity + ID crosswalk | Candidate descriptions and life dates; P1902 (Spotify ID) and P434 (MusicBrainz ID) claims; SPARQL batch converts up to 50 MBIDs per query. A 429 Retry-After longer than 30s counts as failure — the caller falls back instead of sleeping it out. |
+| Deezer | Discovery search | Artist search only: name-matched, fan-deduped candidates carrying no cross-source ID. Unauthenticated with a browser user agent; any failure returns an empty list. |
+| MusicBrainz | Tie graph | Artist/recording/work relationships: memberships, collaborations, credits, samples, covers. Paced at exactly 1 req/s; lookups carry the full relationship bundle; collections browsed at limit=100. Retries: critical calls get 5 attempts with total backoff capped at 20s; the crosswalk's per-artist fallback gets 2 attempts and one short sleep. |
 | stats.fm | Tracks + popularity | Top tracks per artist with Spotify track IDs and ISRCs, fetched in parallel; Spotify popularity and follower counts for the penalty math. Makes no identity decisions. |
-| TypeSafe (Jev) | Judgment | Four Nouls in total. Scoring: three per track — `related`, `new`, `is_significant` — batched 25 tracks per call on `jev-1.16.0`. Identity: a fourth, same-artist, judges same-name twins at pick time only (see Search, above). Everything else is arithmetic in code (see `playlist/scoring/rubric.md`). |
+| TypeSafe (Jev) | Judgment | Four Nouls in total, on `jev-1.16.0`. Scoring: three per track — `related`, `new`, `is_significant` — batched 25 tracks per call. Identity: a fourth, same-artist, for same-name twins at pick time. Everything else is arithmetic in code. |
 
-Per-source IDs only: records carry Wikidata QIDs, MusicBrainz
-MBIDs, Spotify IDs, and ISRCs side by side. There is no crosswalk
-registry and no search cache — every search and build re-resolves
+Records carry Wikidata QIDs, MusicBrainz MBIDs, Spotify IDs,
+and ISRCs side by side. Every search and build re-resolves
 from the sources.
 
 ## Layout
@@ -108,16 +76,14 @@ from the sources.
   arithmetic), `worker.py` (the staged build), `runs.py` (job
   records), `jev_client.py`, `cli.py`.
 - `lambda/worker/handler.py` — the single Lambda: the four API
-  routes plus the asynchronous build invocation (it invokes
-  itself).
+  routes plus the asynchronous build invocation.
 - `template.yaml` — SAM: HTTP API (CORS locked to
   https://imsoniche.com), the worker Lambda, the job bucket with
   its 1-day lifecycle, and an optional custom domain
   (`api.imsoniche.com`) behind the `DomainName` parameter. The
   TypeSafe key is read at runtime from the SSM SecureString named
   by the `TypeSafeApiKeyParamName` parameter (default
-  `/empwifi/typesafe-api-key`, the global Empathetic Wifi
-  parameter); no secret value is in the template.
+  `/empwifi/typesafe-api-key`).
 - `config.yaml` — every tunable (weights, caps, floors, pacing,
   model pin). Config lives in the repo, never in a database.
 - `tests/` — unit tests over fake clients; no network.
