@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  imsoniche list-mode backend: one worker Lambda behind an HTTP API
+  imsoniche backend: one worker Lambda behind an HTTP API
   (GET /search, GET /search/deezer, POST /lists, GET /lists/{job_id})
   and an S3 job
   bucket whose lifecycle expires job records after a day. The only

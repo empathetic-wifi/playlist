@@ -1,4 +1,4 @@
-# playlist — the imsoniche list-mode backend
+# playlist — the imsoniche backend
 
 The backend for imsoniche.com. A visitor types an artist name,
 picks the right artist from the candidates, and gets back a
