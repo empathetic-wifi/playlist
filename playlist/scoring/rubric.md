@@ -26,8 +26,8 @@ provenance string (which seed track/release the credit is on).
 - `is_significant` — "Is this track significant in the sense of being
   influential, genre-changing, era-defining, or artist-defining — a
   watershed, a statement, something that put its artist on the map or
-  elicited a strong reaction — rather than merely commercially
-  successful?"
+  elicited a strong reaction — regardless of commercial
+  success or lack thereof?"
 
 ## Guidelines given to the scorer (in the state text)
 
@@ -36,4 +36,4 @@ provenance string (which seed track/release the credit is on).
   universe than a track linked through one person.
 - One person holding several roles on a single connection is one
   strong tie, not several ties.
-- Significance is never commercial success alone.
+- Significance is judged regardless of commercial success or lack thereof.

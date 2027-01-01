@@ -58,7 +58,8 @@ popularity:
 
 significance:
   enabled: true                  # Jev significance override: an influential / genre-changing /
-                                 # era- or artist-defining track (not merely commercial) waives
+                                 # era- or artist-defining track (judged regardless of commercial
+                                 # success or lack thereof) waives
                                  # the popularity penalty entirely.
   threshold: 0.7                 # TUNABLE: Jev probability at/above which the override applies
 

@@ -60,7 +60,7 @@ flowchart LR
     S["Track info"] --> J["Jev — jev-1.16.0, batched 25 tracks per call"]:::jev
     J --> Q1["related — is this track specifically relevant to understanding the seed artist and their musical universe, rather than generically similar music?"]:::jev
     J --> Q2["new — would this track expand the taste of a listener who likes the seed artist: a discovery, not something already absorbed?"]:::jev
-    J --> Q3["is_significant — influential, genre-changing, era- or artist-defining, rather than merely commercially successful?"]:::jev
+    J --> Q3["is_significant — influential, genre-changing, era- or artist-defining, regardless of commercial success or lack thereof?"]:::jev
     Q1 --> A1["related — probability, 0 to 1"]
     Q2 --> A2["new — probability, 0 to 1"]
     Q3 --> A3["is_significant — probability, 0 to 1"]
@@ -74,7 +74,7 @@ Key — "Track info," the state rendered for each track:
 
 | Seed artist | Candidate track | Tie summary | Independent tie count | Guidelines |
 | --- | --- | --- | --- | --- |
-| The artist the user picked | Title, artists, release date, album | Each tie fact: person, roles, link types, provenance | Distinct people linking this track's artists to the seed | Independent ties accumulate; several roles by one person are one strong tie; significance is never commercial success alone |
+| The artist the user picked | Title, artists, release date, album | Each tie fact: person, roles, link types, provenance | Distinct people linking this track's artists to the seed | Independent ties accumulate; several roles by one person are one strong tie; significance is judged regardless of commercial success or lack thereof |
 
 Scoring and selection — where the 20 are decided:
 
