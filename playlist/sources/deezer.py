@@ -1,6 +1,6 @@
 """Deezer public API client (no auth): the discovery search leg.
 
-Deezer's job in the list-mode backend is candidate discovery for
+Deezer's job in the backend is candidate discovery for
 search, and only that: its artist search is fast (~1s) and
 music-native, so it surfaces artists Wikidata's entity search
 misses (no entity at all, or an entity carrying no music-source

@@ -1,4 +1,4 @@
-"""The list-mode worker Lambda: one function behind the whole API.
+"""The worker Lambda: one function behind the whole API.
 
   GET  /search?q=<name>     -> {"candidates": [...]} — Wikidata
                                candidates carrying a music-source

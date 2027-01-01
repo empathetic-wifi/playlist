@@ -3,7 +3,7 @@ the tie graph — recording/work relationships (writing, production,
 performance, technical credits, samples and covers at the work
 level) plus artist relationships (membership, collaboration).
 
-MusicBrainz's job in the list-mode backend is evidence, and only
+MusicBrainz's job in the backend is evidence, and only
 evidence: who is connected to whom, on what proof. It is never
 asked for popularity.
 

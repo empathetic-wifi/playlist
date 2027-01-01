@@ -1,4 +1,4 @@
-# playlist — fixed values for the imsoniche list-mode backend.
+# playlist — fixed values for the imsoniche backend.
 # Every tunable lives here, in the repo, never in a database.
 # Values marked TUNABLE are placeholder-but-sensible starting points;
 # changing them is a config diff, not a code change.
@@ -79,7 +79,7 @@ sources:
     user_agent: "Mozilla/5.0"
   musicbrainz:
     rate_limit_per_sec: 1.0      # MusicBrainz etiquette: max 1 req/s
-    user_agent: "imsoniche/0.1 ( list-mode backend )"
+    user_agent: "imsoniche/0.1"
   wikidata:
     rate_limit_per_sec: 2.0
   statsfm:

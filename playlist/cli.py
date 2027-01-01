@@ -97,7 +97,7 @@ def cmd_build(args) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="playlist",
-                                 description="imsoniche list-mode backend")
+                                 description="imsoniche backend")
     ap.add_argument("--config", default=None,
                     help="path to config.yaml (default: repo config)")
     sub = ap.add_subparsers(dest="command", required=True)

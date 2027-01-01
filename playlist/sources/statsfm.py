@@ -1,6 +1,6 @@
 """stats.fm public API client (no key): the catalogue.
 
-stats.fm's job in the list-mode backend is tracks, and only
+stats.fm's job in the backend is tracks, and only
 tracks: given Spotify artist IDs it returns the artist's top
 tracks — each carrying its Spotify track ID (the link in the
 finished list), ISRC, and Spotify popularity — plus the artist's
@@ -28,7 +28,7 @@ API = "https://api.stats.fm/api/v1"
 
 
 class StatsFmClient:
-    def __init__(self, user_agent: str = "imsoniche/0.1 ( list-mode backend )",
+    def __init__(self, user_agent: str = "imsoniche/0.1",
                  max_workers: int = 8):
         self.headers = {"User-Agent": user_agent}
         self.max_workers = max_workers

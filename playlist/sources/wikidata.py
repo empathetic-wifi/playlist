@@ -1,7 +1,7 @@
 """Wikidata client (public API + SPARQL, no auth): artist identity
 and the ID crosswalk.
 
-Wikidata's job in the list-mode backend is identity, and only
+Wikidata's job in the backend is identity, and only
 identity:
 
   - candidate discovery for search (labels + descriptions are the
@@ -96,7 +96,7 @@ def spotify_ids_from_url_rels(artist_entity: dict) -> list[str]:
 
 
 class WikidataClient:
-    def __init__(self, user_agent: str = "imsoniche/0.1 ( list-mode backend )",
+    def __init__(self, user_agent: str = "imsoniche/0.1",
                  rate_limit_per_sec: float = 2.0, max_attempts: int = 5,
                  sleep=time.sleep):
         self.headers = {"User-Agent": user_agent}
