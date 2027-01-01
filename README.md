@@ -5,9 +5,7 @@ picks the right artist from the candidates, and gets back a
 scored list of 20 tracks from that artist's musical universe —
 tracks by the artists connected to them through credits,
 collaborations, and shared work, alongside the artist's own
-discography. Each track links out to Spotify. The backend creates
-no playlists and holds no Spotify credentials: there is no Spotify
-API integration anywhere in it.
+discography. Each track links out to Spotify.
 
 **Status: live.** This stack is deployed (stack `playlist`,
 us-east-1) and serves imsoniche.com at its execute-api URL —
